@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""A/L Dashboard cloud: one process = web dashboard (Telegram Mini App) + Telegram bot.
-Storage: Supabase (table app_data). Hosting: Railway.
-ENV: BOT_TOKEN, SUPABASE_URL, SUPABASE_KEY (service_role), PUBLIC_URL (https://xxx.up.railway.app)
-optional: BOT_TZ (Asia/Colombo), GEMINI_API_KEY (+GEMINI_MODEL) or ANTHROPIC_API_KEY, OWNER_IDS (comma separated telegram ids), PORT
+"""A/L Dashboard cloud: FastAPI web dashboard (Telegram Mini App) + Telegram bot webhook.
+Storage: Supabase (table app_data). Hosting: Vercel.
+ENV: BOT_TOKEN, SUPABASE_URL, SUPABASE_KEY (service_role), PUBLIC_URL (https://xxx.vercel.app)
+optional: BOT_TZ (Asia/Colombo), GEMINI_API_KEY (+GEMINI_MODEL) or ANTHROPIC_API_KEY, OWNER_IDS (comma separated telegram ids)
 """
-import os, io, re, json, hmac, hashlib, html, uuid, random, asyncio, logging, base64, math, time as _t
+import os, io, re, json, hmac, hashlib, html, uuid, random, logging, base64, math, time as _t
 from contextlib import asynccontextmanager
 from datetime import datetime, date, time, timedelta
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
-import httpx, uvicorn
+import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -23,12 +23,15 @@ TOKEN = os.environ.get("BOT_TOKEN", "")
 SB = os.environ.get("SUPABASE_URL", "").rstrip("/")
 KEY = os.environ.get("SUPABASE_KEY", "")
 PUBLIC = os.environ.get("PUBLIC_URL", "").rstrip("/")
+if not PUBLIC and os.environ.get("VERCEL_URL"):
+    PUBLIC = "https://" + os.environ["VERCEL_URL"].lstrip("/")
 TZ = ZoneInfo(os.environ.get("BOT_TZ", "Asia/Colombo"))
 OWNERS = {int(x) for x in os.environ.get("OWNER_IDS", "").replace(" ", "").split(",") if x.isdigit()}
 AI_MODEL = os.environ.get("AI_MODEL", "claude-sonnet-5-5")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("al"); H = ParseMode.HTML
-HC: httpx.AsyncClient = None
+HC: httpx.AsyncClient | None = None
+BOT_APP: Application | None = None
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "assets")
 BRAND, TAGLINE = "OmegaVX", "BEYOND LIMITS"
@@ -37,19 +40,60 @@ DEFSYL = json.load(open(os.path.join(HERE, "defsyl.json"), encoding="utf8"))
 MK_DEF = {"Physics": {"DU Paper": [], "SR Paper": [], "Past Papers": []}, "Chemistry": {"CD Paper": [], "Past Papers": []},
           "Pure": {"RD Paper": [], "Aja Paper": [], "Past Papers": []}, "Applied": {"Aja Paper": [], "RD Paper": [], "Past Papers": []}}
 
+async def get_hc() -> httpx.AsyncClient:
+    global HC
+    if HC is None or HC.is_closed:
+        HC = httpx.AsyncClient(timeout=20)
+    return HC
+
+def build_bot_app() -> Application:
+    bot = Application.builder().token(TOKEN).updater(None).build()
+    for n, f in dict(start=cmd_start, menu=cmd_menu, exam=cmd_exam, goal=cmd_goal, remind=cmd_remind, log=cmd_log, ai=cmd_ai, cancel=cmd_cancel,
+                     note=cmd_note, quiz=cmd_quiz, help=cmd_help).items():
+        bot.add_handler(CommandHandler(n, f))
+    for n, pg in dict(today="today", habits="habits", study="study", focus="focus", report="report", level="stats", revise="revise", notes="notes",
+                      quote="quote", settings="settings", planner="planner", papers="papers", marks="marks", mistakes="mist", dreams="dreams").items():
+        bot.add_handler(CommandHandler(n, page_cmd(pg)))
+    bot.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, auto_react, block=False), group=-1)
+    bot.add_handler(CallbackQueryHandler(on_cb))
+    bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
+    bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    return bot
+
+async def get_bot_app() -> Application:
+    global BOT_APP
+    if BOT_APP is None:
+        BOT_APP = build_bot_app()
+        await BOT_APP.initialize()
+        await BOT_APP.start()
+        try:
+            await BOT_APP.bot.set_my_commands([BotCommand(c_, d_) for c_, d_ in (
+                ("menu", "🏠 Main menu + countdown"), ("today", "📋 Today summary"), ("habits", "✅ Daily habits"), ("study", "📚 Study log"), ("focus", "⏱️ Focus timer"),
+                ("report", "📊 Weekly report"), ("level", "🏆 Level & badges"), ("revise", "🔁 Revise mistakes"), ("notes", "📒 Notes"), ("quote", "💬 Motivation"),
+                ("quiz", "🧪 AI quiz"), ("ai", "🤖 Ask AI"), ("settings", "⚙️ Settings"), ("help", "📖 All commands"))])
+            if PUBLIC:
+                await BOT_APP.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("📊 Dashboard", WebAppInfo(PUBLIC + "/")))
+                await BOT_APP.bot.set_webhook(url=PUBLIC + "/webhook")
+        except Exception as e:
+            log.warning("bot init: %s", e)
+    return BOT_APP
+
 # ============================================================ Supabase (REST)
 def _h(extra=None): return {"apikey": KEY, "Authorization": f"Bearer {KEY}", **(extra or {})}
 async def db_load(uid):
-    r = await HC.get(f"{SB}/rest/v1/app_data", params={"tg_id": f"eq.{uid}", "select": "k,v"}, headers=_h())
+    hc = await get_hc()
+    r = await hc.get(f"{SB}/rest/v1/app_data", params={"tg_id": f"eq.{uid}", "select": "k,v"}, headers=_h())
     r.raise_for_status(); return {x["k"]: x["v"] for x in r.json()}
 async def db_put(uid, items):
     if not items: return
+    hc = await get_hc()
     rows = [{"tg_id": uid, "k": k, "v": v, "updated_at": datetime.utcnow().isoformat() + "Z"} for k, v in items.items()]
-    r = await HC.post(f"{SB}/rest/v1/app_data", params={"on_conflict": "tg_id,k"}, content=json.dumps(rows),
+    r = await hc.post(f"{SB}/rest/v1/app_data", params={"on_conflict": "tg_id,k"}, content=json.dumps(rows),
                       headers=_h({"Content-Type": "application/json", "Prefer": "resolution=merge-duplicates,return=minimal"}))
     r.raise_for_status()
 async def db_metas():
-    r = await HC.get(f"{SB}/rest/v1/app_data", params={"k": "eq._meta", "select": "tg_id,v"}, headers=_h())
+    hc = await get_hc()
+    r = await hc.get(f"{SB}/rest/v1/app_data", params={"k": "eq._meta", "select": "tg_id,v"}, headers=_h())
     r.raise_for_status(); return {x["tg_id"]: x["v"] for x in r.json()}
 
 # ============================================================ Telegram Mini App auth
@@ -188,8 +232,8 @@ def _font(size, bold=True):
     k = (size, bold)
     if k in _FC: return _FC[k]
     cands = [os.path.join(ASSETS, "bold.ttf" if bold else "regular.ttf")] + (
-        ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"] if bold else
-        ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"])
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"] if bold else
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"])
     f = None
     for p in cands:
         try: f = ImageFont.truetype(p, size); break
@@ -198,7 +242,7 @@ def _font(size, bold=True):
     _FC[k] = f; return f
 def _txt(dr, xy, s, size, fill, anchor="mm", bold=True, spacing=0):
     f = _font(size, bold); sw = max(1, size // 40) if (size, bold) in _FB and bold else 0
-    if spacing:  # letter-spaced text (centered)
+    if spacing:
         w = sum(dr.textlength(c, font=f) + spacing for c in s) - spacing; x = xy[0] - w / 2 if anchor[0] == "m" else xy[0]
         for c in s: dr.text((x, xy[1]), c, font=f, fill=fill, anchor="l" + anchor[1]); x += dr.textlength(c, font=f) + spacing
         return
@@ -216,7 +260,7 @@ def _bg(W, Hh):
         t = y / Hh; dr.line([(0, y), (W, y)], fill=(int(14 + 16 * t), int(8 + 4 * t), int(30 + 30 * t)))
     glow = Image.new("RGB", (W, Hh), (0, 0, 0)); ImageDraw.Draw(glow).ellipse((W * .05, Hh * .1, W * .95, Hh * .8), fill=(120, 45, 210))
     im = Image.blend(im, glow.filter(ImageFilter.GaussianBlur(130)), .38).convert("RGBA")
-    rnd = random.Random(7); ov = Image.new("RGBA", (W, Hh), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)   # circuit lines like the logo
+    rnd = random.Random(7); ov = Image.new("RGBA", (W, Hh), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
     for _ in range(int(W * Hh / 9000)):
         x, y = rnd.randrange(0, W, 20), rnd.randrange(0, Hh, 20); pts = [(x, y)]
         for _ in range(rnd.randint(2, 4)):
@@ -243,7 +287,7 @@ def _bg_light(W, Hh):
     im = Image.new("RGB", (W, Hh)); dr = ImageDraw.Draw(im)
     for y in range(Hh):
         t = y / Hh; dr.line([(0, y), (W, y)], fill=(int(247 - 12 * t), int(244 - 16 * t), int(255 - 4 * t)))
-    im = im.convert("RGBA"); rnd = random.Random(11); ov = Image.new("RGBA", (W, Hh), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)   # very faint circuit doodles
+    im = im.convert("RGBA"); rnd = random.Random(11); ov = Image.new("RGBA", (W, Hh), (0, 0, 0, 0)); od = ImageDraw.Draw(ov)
     for _ in range(int(W * Hh / 11000)):
         x, y = rnd.randrange(0, W, 20), rnd.randrange(0, Hh, 20); pts = [(x, y)]
         for _ in range(rnd.randint(2, 3)):
@@ -253,7 +297,7 @@ def _bg_light(W, Hh):
         od.line(pts, fill=(139, 92, 246, 26), width=3); e = pts[-1]; od.ellipse((e[0] - 6, e[1] - 6, e[0] + 6, e[1] + 6), outline=(139, 92, 246, 40), width=3)
     im = Image.alpha_composite(im, ov); _IC[k] = im; return im.copy()
 
-def banner(D):   # minimal white theme (like the Exam Countdown Bot card)
+def banner(D):
     ex = exam_dt(D); sec = max(0, int((ex - now()).total_seconds())); days = sec // 86400
     vals = [("MONTHS", days // 30), ("WEEKS", days // 7), ("HOURS", sec // 3600 % 24), ("MINS", sec // 60 % 60)]
     W, Hh = 1000, 860; CX = W // 2; im = _bg_light(W, Hh); card = (110, 200, W - 110, 650)
@@ -288,8 +332,6 @@ def weekly_img(D):
 # ============================================================ pages (text, keyboard)
 def grid(rows, per=3): return [rows[i:i + per] for i in range(0, len(rows), per)]
 def home_btn(): return [B("🏠 මුල් පිටුව", callback_data="go:home")]
-def web_kb():
-    return M(([[B("🌐 Open Web App", web_app=WebAppInfo(PUBLIC + "/"))]] if PUBLIC else []) + [home_btn()])
 def menu_kb():
     items = [("✅ පුරුදු", "habits"), ("📅 සැලසුම", "planner"), ("📚 අධ්‍යයන", "study"), ("🧠 වැරදි", "mist"), ("⏱️ Focus", "focus"),
              ("🎯 ඉලක්ක", "targets"), ("📝 Papers", "papers"), ("📈 ලකුණු", "marks"), ("🗓️ දින 90", "plan"), ("🧭 Roadmap", "roadmap"),
@@ -299,7 +341,6 @@ def menu_kb():
     rows = [[B("🌐 Website (Full Dashboard)", web_app=WebAppInfo(PUBLIC + "/"))]] if PUBLIC else []
     return M(rows + grid([B(l, callback_data="go:" + p) for l, p in items]))
 
-# bottom keyboard buttons -> page
 BOTTOM = {"📋 අද": "today", "✅ පුරුදු": "habits", "📚 අධ්‍යයන": "study", "⏱️ Focus": "focus", "📊 Report": "report",
           "🏆 Level": "stats", "🤖 AI": "ai", "💬 Motivation": "quote"}
 def reply_kb(meta):
@@ -418,7 +459,7 @@ def quiz_prompt(k):
             "After I reply, tell me if I'm right and explain briefly.")
 
 def p_ai(D, arg=None):
-    if not ai_on(): return "🤖 Study AI is off (Railway Variables වල <code>GEMINI_API_KEY</code> දාන්න).", M([home_btn()])
+    if not ai_on(): return "🤖 Study AI is off (Vercel Environment Variables වල <code>GEMINI_API_KEY</code> දාන්න).", M([home_btn()])
     kb = grid([B("🧪 " + SUBJ[k] + " quiz", callback_data=f"aq:{k}") for k in STUDY], 2) + [[B("💪 Motivate me", callback_data="am")], home_btn()]
     return ("🤖 <b>Study AI</b>\nමොකක් හරි ටයිප් කරන්න (Sinhala / Singlish / English) — AI තනිවම උත්තර දෙයි.\n"
             "📷 ප්‍රශ්නයක photo එකක් එවන්නත් පුළුවන්, step by step විසඳනවා.\n🧪 Quiz එකක් ඕන නම් පහළින් තෝරන්න 👇"), M(kb)
@@ -491,7 +532,6 @@ PAGES = dict(plan=p_plan, ls=p_ls, habits=p_habits, planner=p_planner, study=p_s
              notes=p_notes, revise=p_revise)
 
 def render(name, D, ctx=None):
-    """-> (text, keyboard, image or None). Photo pages: home, report."""
     if name == "home": return home_caption(D), menu_kb(), banner(D)[0]
     if name == "report": return report_text(D), M([[B("📋 අද", callback_data="go:today"), B("🏆 Level", callback_data="go:stats")], home_btn()]), weekly_img(D)
     if name == "focus":
@@ -514,14 +554,14 @@ async def meta_set(uid, chat, **kw):
     m = await meta_get(uid); m.update(chat=chat, **kw); await db_put(uid, {"_meta": m}); return m
 
 async def send_home(chat, bot, D, uid=None):
-    img, _, _ = banner(D); m = await meta_get(uid, D) if uid else {}
+    img, _, _ = banner(D)
     await bot.send_photo(chat, img, caption=home_caption(D), parse_mode=H, reply_markup=menu_kb())
 
 async def cmd_start(update, ctx):
     uid, D = await ctx_data(update)
     if not uid: return
     meta = await meta_set(uid, update.effective_chat.id, name=(update.effective_user.first_name or "")[:30], **({} if D.get("_meta") else dict(am="05:30", pm="21:30", notif=True)))
-    schedule(ctx.application, uid, meta); D["_meta"] = meta
+    D["_meta"] = meta
     await update.effective_message.reply_text(
         f"👋 ආයුබෝවන් <b>{esc(update.effective_user.first_name or '')}</b>! <b>{BRAND} Coach</b> වෙත සාදරයෙන් පිළිගන්නවා 🚀\n\n"
         "🌐 Bot එකයි Web App එකයි එකම data පාවිච්චි කරනවා — එකක වෙනස්කම් අනිත් එකේ auto update වෙනවා.\n"
@@ -546,7 +586,7 @@ async def cmd_remind(update, ctx):
     try:
         for t in ctx.args[:2]: datetime.strptime(t, "%H:%M")
         meta = await meta_set(uid, update.effective_chat.id, am=ctx.args[0], pm=ctx.args[1] if len(ctx.args) > 1 else (D.get("_meta") or {}).get("pm", "21:30"))
-        schedule(ctx.application, uid, meta); await update.effective_message.reply_text(f"⏰ Morning {meta['am']} · Night {meta['pm']}")
+        await update.effective_message.reply_text(f"⏰ Morning {meta['am']} · Night {meta['pm']}")
     except Exception: await update.effective_message.reply_text("Usage: /remind 05:30 21:30")
 async def cmd_log(update, ctx):
     uid, D = await ctx_data(update)
@@ -596,7 +636,6 @@ async def show(q, text, kb):
     except BadRequest as e:
         if "not modified" not in str(e).lower(): log.warning(e)
 
-# ---- free text
 async def on_text(update, ctx):
     uid, D = await ctx_data(update)
     if not uid: return
@@ -607,7 +646,7 @@ async def on_text(update, ctx):
         meta = await meta_set(uid, chat, notif=not (D.get("_meta") or {}).get("notif", True))
         return await update.effective_message.reply_text("🔔 Notifications ON" if meta["notif"] else "🔕 Notifications OFF", reply_markup=reply_kb(meta))
     st = ctx.user_data.pop("await", None); ts = ctx.user_data.pop("await_ts", 0)
-    if st and _t.time() - ts > 600: st = None          # stale form -> treat as normal chat
+    if st and _t.time() - ts > 600: st = None
     if not st: return await ai_reply(update, ctx, text, D)
     k = st[0]; r = update.effective_message.reply_text
     try:
@@ -637,7 +676,7 @@ async def on_text(update, ctx):
         await r(t, reply_markup=kb, parse_mode=H)
     except Exception:
         f_ = ctx.user_data.get("await_fail", 0) + 1
-        if f_ >= 3: ctx.user_data.pop("await_fail", None); return await ai_reply(update, ctx, text, D)   # 3 bad tries -> let AI answer instead
+        if f_ >= 3: ctx.user_data.pop("await_fail", None); return await ai_reply(update, ctx, text, D)
         ctx.user_data["await"] = st; ctx.user_data["await_ts"] = ts; ctx.user_data["await_fail"] = f_
         await r({"log": "පැය ගණන එවන්න, උදා: 1.5 (නැවැත්තුවොත් /cancel)", "task": "Format: නම | දිනය | විෂය  (දිනය: 2026-11-02, tomorrow, +3)", "mark": "Format: නම | අවසාන ලකුණු | වටය | MCQ | SEQ | Essay  (නම + ලකුණු ඇති)", "ls": "Format: weak 2 | text  හෝ  mind 1 | text", "mist": "Format: විෂය | මාතෘකාව | වැරදුණු විදිය | නිවැරදි විදිය"}.get(k, "Try again (/cancel)"))
 
@@ -645,13 +684,13 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 def _gkey(): return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
 def ai_on(): return bool(_gkey() or os.environ.get("ANTHROPIC_API_KEY"))
 async def llm(system, msgs, image=None, max_tokens=1200):
-    """msgs = [{"role": "user"|"assistant", "content": str}]; image = base64 jpeg for the LAST user message. Gemini if GEMINI_API_KEY, else Claude."""
+    hc = await get_hc()
     if _gkey():
         contents = [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in msgs]
         if image: contents[-1]["parts"].append({"inline_data": {"mime_type": "image/jpeg", "data": image}})
         body = {"contents": contents, "generationConfig": {"maxOutputTokens": max(max_tokens, 3000)}}
         if system: body["systemInstruction"] = {"parts": [{"text": system}]}
-        r = await HC.post(f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent", timeout=60, json=body,
+        r = await hc.post(f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent", timeout=60, json=body,
                           headers={"x-goog-api-key": _gkey(), "content-type": "application/json"})
         if r.status_code >= 400: log.warning("Gemini error %s %s", r.status_code, r.text[:300]); r.raise_for_status()
         c = (r.json().get("candidates") or [{}])[0]
@@ -673,7 +712,7 @@ async def ai_chat(ctx, chat, text, D=None, image=None, msg=None):
             if msg: await msg.reply_text(t[i:i + 4000])
             else: await ctx.bot.send_message(chat, t[i:i + 4000])
     if not ai_on():
-        return await out("🤖 AI එක on කරන්න Railway Variables වල GEMINI_API_KEY දාන්න. (දැනට buttons පාවිච්චි කරන්න 👇 /menu)")
+        return await out("🤖 AI එක on කරන්න Vercel Environment Variables වල GEMINI_API_KEY දාන්න. (දැනට buttons පාවිච්චි කරන්න 👇 /menu)")
     try: await ctx.bot.send_chat_action(chat, "typing")
     except Exception: pass
     h = ctx.user_data.setdefault("ai", [])
@@ -692,7 +731,6 @@ async def on_photo(update, ctx):
         await ai_chat(ctx, m.chat_id, m.caption or "මේ ප්‍රශ්නය/පිටුව කියවලා step by step පැහැදිලි කරලා විසඳන්න.", D, image=base64.b64encode(raw).decode(), msg=m)
     except Exception as e: log.exception(e); await m.reply_text("⚠️ Photo එක කියවන්න බැරි වුණා, නැවත එවන්න.")
 
-# ---- auto reactions (every incoming message / command)
 POS = ["🔥", "\u2764", "👍", "💯", "⚡", "🏆", "🎉", "🤩", "👏", "😎", "🫡"]
 CMD_R = dict(start="🔥", menu="⚡", today="💯", habits="💯", study="\u270d", log="\u270d", focus="🔥", report="🏆", level="🏆", revise="🤓", notes="\u270d", note="\u270d",
              quote="\u2764", quiz="🤓", ai="🤓", settings="👌", goal="💯", exam="🫡", remind="👍", cancel="👌", help="🤝")
@@ -711,22 +749,13 @@ async def auto_react(update, ctx):
     try: await m.set_reaction(e)
     except Exception as ex: log.debug("react: %s", ex)
 
-# ---- focus timer
-async def focus_done(ctx):
-    uid, f = ctx.job.data; D = await db_load(uid); fl = D.get("focus") or {}
-    add_study(D, f["s"], round(f["m"] / 60, 2)); t = fl.setdefault(ds(today()), {"n": 0, "m": 0}); t["n"] += 1; t["m"] += f["m"]
-    meta = D.get("_meta") or {}; meta.pop("focus", None)
-    await db_put(uid, {SK: D[SK], "focus": fl, "_meta": meta})
-    await ctx.bot.send_message(meta.get("chat", uid), f"🎉 Focus done! +{f['m']} min {SUBJ[f['s']]} added to your study log. 5 min break 🧘")
-
-# ---- callbacks
 TOAST = dict(hb="🔥 Habit updated", tk="✅ Updated", tx="🗑 Deleted", mx="🗑 Deleted", ms="🧠 Updated", rs="💪 නියමයි! ඉගෙනගත්තා", rd="🧭 Updated", dr="🏆 Dream!",
              pr="📄 ✔", sx="📚 ✔", s90="🚀 අලුත් පටන්ගැන්මක්!", cs="⚙️ Saved ✅", nx="🗑 Deleted", fs="⏱️ Subject set", fc="⏹ Cancelled", aq="🧪 Quiz ready…", am="💪 ඔන්න…")
 async def on_cb(update, ctx):
     q = update.callback_query; uid = q.from_user.id; p = q.data.split(":"); c = p[0]
-    if c != "fg": await q.answer(TOAST.get(c))          # small pop-up reaction on every button (fg answers itself below)
+    if c != "fg": await q.answer(TOAST.get(c))
     if OWNERS and uid not in OWNERS: return
-    D = await db_load(uid); t = ds(today()); app = ctx.application
+    D = await db_load(uid); t = ds(today())
     async def page(name, **kw):
         tx, kb, img = render(name, D, ctx)
         if img:
@@ -778,7 +807,7 @@ async def on_cb(update, ctx):
         return await show(q, f"📚 <b>{SUBJ[p[1]]} Syllabus</b>\nපාඩමක් තෝරන්න", M([[B(f"{i + 1}. {t_.get('name', '')[:24]} {sum(cnt(s.get('rounds', [])) for s in t_.get('subTopics', []))}/{10 * len(t_.get('subTopics', []))}", callback_data=f"st:{p[1]}:{i}")] for i, t_ in enumerate(tps)] + [[B("⬅️", callback_data="go:papers")]]))
     if c == "st":
         t_ = pdb(D)[p[1]]["topics"][int(p[2])]
-        return await show(q, f"📚 <b>{esc(t_.get('name', ''))}</b>\nඋප මාතෘකාවක් තෝරන්න", M([[B(f"{s.get('name', '')[:28]} · {cnt(s.get('rounds', []))}/10", callback_data=f"su:{p[1]}:{p[2]}:{j}")] for j, s in enumerate(t_.get("subTopics", []))] + [[B("⬅️", callback_data=f"sy:{p[1]}")]]))
+        return await show(q, f"📚 <b>{esc(t_.get('name', ''))}</b>\nඋප මාතෘකාවක් තෝරන්න", M([[B(f"{s.get('name', '')[:28]} · {cnt(s.get('rounds', []))}/10", callback_data=f"su:{p[1]}:{p[2]}:{j}")] for j, s in enumerate(t_.get("subTopics", []))] + [[B("⬅️", callback_data="sy:{p[1]}")]]))
     if c in ("su", "sx"):
         s_ = pdb(D)[p[1]]["topics"][int(p[2])]["subTopics"][int(p[3])]; s_.setdefault("rounds", [False] * 10)
         if c == "sx": s_["rounds"][int(p[4])] = not s_["rounds"][int(p[4])]; await db_put(uid, {PK: D[PK]})
@@ -787,17 +816,9 @@ async def on_cb(update, ctx):
     if c == "s90": D["plan"] = {**(D.get("plan") or {"done": []}), "start": t}; await db_put(uid, {"plan": D["plan"]}); return await page("plan")
     if c == "lse": return await ask(("ls",), "💡 මෙහෙම එවන්න:\n<code>weak 1 | මගේ දුර්වලතාව</code>\nහෝ\n<code>mind 2 | මගේ mindset වාක්‍යය</code>")
     if c == "fs": ctx.user_data["fsub"] = p[1]; return await page("focus")
-    if c == "fg":
-        meta = D.get("_meta") or {}
-        if meta.get("focus"): return await q.answer("A timer is already running", show_alert=True)
-        await q.answer("⏱️ Focus started 🔥"); m = int(p[1]); s = ctx.user_data.get("fsub", "Physics"); meta.update(chat=q.message.chat_id, focus=dict(s=s, m=m)); D["_meta"] = meta; await db_put(uid, {"_meta": meta})
-        for j in app.job_queue.get_jobs_by_name(f"f{uid}"): j.schedule_removal()
-        app.job_queue.run_once(focus_done, m * 60, data=(uid, dict(s=s, m=m)), name=f"f{uid}"); return await page("focus")
-    if c == "fc":
-        meta = D.get("_meta") or {}; meta.pop("focus", None); D["_meta"] = meta; await db_put(uid, {"_meta": meta})
-        for j in app.job_queue.get_jobs_by_name(f"f{uid}"): j.schedule_removal()
+    if c in ("fg", "fc"):
+        await q.answer("⏱️ Vercel serverless වල background timer වැඩ කරන්නේ නැහැ; /log පාවිච්චි කරන්න.", show_alert=True)
         return await page("focus")
-
     if c == "na": return await ask(("note",), "📒 ඔයාගේ note එක එවන්න:")
     if c == "nx": D["notes"] = [n for n in D.get("notes", []) if n["id"] != p[1]]; await db_put(uid, {"notes": D["notes"]}); return await page("notes")
     if c == "rs":
@@ -812,72 +833,47 @@ async def on_cb(update, ctx):
         if p[1] == "n": meta["notif"] = not meta.get("notif", True)
         elif p[1] == "g": D["goalH"] = float(p[2]); await db_put(uid, {"goalH": D["goalH"]})
         elif p[1] in ("a", "p"): meta["am" if p[1] == "a" else "pm"] = p[2][:2] + ":" + p[2][2:]
-        D["_meta"] = meta; await db_put(uid, {"_meta": meta}); schedule(app, uid, meta); return await page("settings")
+        D["_meta"] = meta; await db_put(uid, {"_meta": meta}); return await page("settings")
 
-# ---- reminders
-def schedule(app, uid, meta):
-    for n, fn, key in (("am", am_job, "am"), ("pm", pm_job, "pm")):
-        for j in app.job_queue.get_jobs_by_name(f"{n}{uid}"): j.schedule_removal()
-        try: h, mi = map(int, (meta.get(key) or ("05:30" if n == "am" else "21:30")).split(":"))
-        except Exception: continue
-        app.job_queue.run_daily(fn, time(h, mi, tzinfo=TZ), data=uid, name=f"{n}{uid}")
-async def am_job(ctx):
-    uid = ctx.job.data; D = await db_load(uid); meta = D.get("_meta") or {}
-    if not meta.get("notif", True) or not meta.get("chat"): return
-    await send_home(meta["chat"], ctx.bot, D, uid)
-    due = [x for x in D.get("tasks", []) if not x.get("done") and x.get("d") and dleft(x["d"]) <= 1]
-    if due: await ctx.bot.send_message(meta["chat"], "⚠️ <b>Due soon</b>\n" + "\n".join(f"{'🎓' if is_exam(x['t']) else '📌'} {esc(x['t'])} — {when(x['d'])}" for x in due), parse_mode=H)
-async def pm_job(ctx):
-    uid = ctx.job.data; D = await db_load(uid); meta = D.get("_meta") or {}
-    if not meta.get("notif", True) or not meta.get("chat"): return
-    t = ds(today()); dn = hlog(D).get(t, []); miss = [h for h in habs(D) if h[0] not in dn]
-    msg = f"🌙 <b>Night review</b>\nStudy {study_on(D, today()):.1f}/{float(D.get('goalH', 6)):g}h · Habits {round(day_pct(D, t) * 100)}%\n"
-    msg += ("\nStill open:\n" + "\n".join(f"⬜ {esc(h[1])}" for h in miss) + "\n\nFinish before you sleep 🔥") if miss else "\nAll habits done. Streak safe! 🏆"
-    await ctx.bot.send_message(meta["chat"], msg, parse_mode=H, reply_markup=M([[B("✅ Habits", callback_data="go:habits")]]))
-
-# ============================================================ web API + app
+# ============================================================ web API + top-level FastAPI `app`
 @asynccontextmanager
-async def lifespan(api):
-    global HC
-    HC = httpx.AsyncClient(timeout=20)
-    bot = Application.builder().token(TOKEN).build()
-    for n, f in dict(start=cmd_start, menu=cmd_menu, exam=cmd_exam, goal=cmd_goal, remind=cmd_remind, log=cmd_log, ai=cmd_ai, cancel=cmd_cancel,
-                     note=cmd_note, quiz=cmd_quiz, help=cmd_help).items():
-        bot.add_handler(CommandHandler(n, f))
-    for n, pg in dict(today="today", habits="habits", study="study", focus="focus", report="report", level="stats", revise="revise", notes="notes",
-                      quote="quote", settings="settings", planner="planner", papers="papers", marks="marks", mistakes="mist", dreams="dreams").items():
-        bot.add_handler(CommandHandler(n, page_cmd(pg)))
-    bot.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, auto_react, block=False), group=-1)   # react to EVERY message/command
-    bot.add_handler(CallbackQueryHandler(on_cb)); bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
-    bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
-    await bot.initialize(); await bot.start(); await bot.updater.start_polling(drop_pending_updates=True)
-    try:
-        await bot.bot.set_my_commands([BotCommand(c_, d_) for c_, d_ in (
-            ("menu", "🏠 Main menu + countdown"), ("today", "📋 Today summary"), ("habits", "✅ Daily habits"), ("study", "📚 Study log"), ("focus", "⏱️ Focus timer"),
-            ("report", "📊 Weekly report"), ("level", "🏆 Level & badges"), ("revise", "🔁 Revise mistakes"), ("notes", "📒 Notes"), ("quote", "💬 Motivation"),
-            ("quiz", "🧪 AI quiz"), ("ai", "🤖 Ask AI"), ("settings", "⚙️ Settings"), ("help", "📖 All commands"))])
-        if PUBLIC: await bot.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("📊 Dashboard", WebAppInfo(PUBLIC + "/")))
-        for uid, meta in (await db_metas()).items(): schedule(bot, uid, meta or {})
-    except Exception as e: log.warning("startup: %s", e)
-    log.info("Bot + web running"); yield
-    await bot.updater.stop(); await bot.stop(); await bot.shutdown(); await HC.aclose()
+async def lifespan(_api):
+    yield
+    if HC and not HC.is_closed:
+        await HC.aclose()
 
-api = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
-HERE = os.path.dirname(os.path.abspath(__file__))
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
 def auth(request: Request) -> int:
     try: return verify(request.headers.get("X-Init-Data", ""))
     except Exception: raise HTTPException(401, "unauthorized")
 
-@api.get("/")
-async def index(): return FileResponse(os.path.join(HERE, "static", "index.html"), headers={"Cache-Control": "no-store"})
-@api.get("/health")
+@app.get("/")
+async def index():
+    for cand in (os.path.join(HERE, "static", "index.html"), os.path.join(HERE, "index.html")):
+        if os.path.exists(cand):
+            return FileResponse(cand, headers={"Cache-Control": "no-store"})
+    raise HTTPException(404, "index.html not found")
+
+@app.get("/health")
 async def health(): return {"ok": True}
-@api.get("/api/data")
+
+@app.post("/webhook")
+async def telegram_webhook(request: Request):
+    if not TOKEN:
+        raise HTTPException(500, "BOT_TOKEN not set")
+    bot_app = await get_bot_app()
+    data = await request.json()
+    update = Update.de_json(data, bot_app.bot)
+    await bot_app.process_update(update)
+    return {"ok": True}
+
+@app.get("/api/data")
 async def get_data(request: Request):
     uid = auth(request); d = await db_load(uid); d = {k: v for k, v in d.items() if not k.startswith("_")}
     return JSONResponse({"data": d}, headers={"Cache-Control": "no-store"})
-@api.post("/api/data")
+
+@app.post("/api/data")
 async def post_data(request: Request):
     uid = auth(request); body = await request.json(); items = body.get("items") or {}
     clean = {k: v for k, v in items.items() if re.fullmatch(r"[\w\-]{1,80}", k) and not k.startswith("_")}
@@ -885,7 +881,7 @@ async def post_data(request: Request):
     await db_put(uid, clean); return {"ok": True, "saved": list(clean)}
 
 AI_HITS = {}
-@api.post("/api/ai")
+@app.post("/api/ai")
 async def ai_api(request: Request):
     uid = auth(request)
     if not ai_on(): raise HTTPException(503, "AI key not set")
@@ -895,8 +891,3 @@ async def ai_api(request: Request):
     prompt = str((await request.json()).get("prompt", ""))[:8000]
     try: return {"text": await llm("", [{"role": "user", "content": prompt}], max_tokens=1000)}
     except Exception as e: log.warning("AI error %s", e); raise HTTPException(502, "ai error")
-
-if __name__ == "__main__":
-    for n, v in dict(BOT_TOKEN=TOKEN, SUPABASE_URL=SB, SUPABASE_KEY=KEY).items():
-        if not v: raise SystemExit(f"Missing env var {n}")
-    uvicorn.run(api, host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
