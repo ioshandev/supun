@@ -942,5 +942,12 @@ history.replaceState({s:'hero'},'');go('hero',false);
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 (()=>{let p;const b=document.getElementById('inst');addEventListener('beforeinstallprompt',e=>{e.preventDefault();p=e;b.hidden=false});b.onclick=()=>{b.hidden=true;p&&p.prompt()};addEventListener('appinstalled',()=>b.hidden=true)})();
 </script>
+<button id="syn" hidden style="position:fixed;left:14px;bottom:calc(var(--bh) + 44px + env(safe-area-inset-bottom,0px));z-index:60;border:0;border-radius:99px;padding:12px 18px;font-weight:700;color:#fff;background:#e0673a">🔗 Sync connect කරන්න</button>
+<script>
+(()=>{const b=document.getElementById('syn');if(window.__OK||!navigator.onLine)return;b.hidden=false;
+b.onclick=async()=>{const k=(prompt('WEB_KEY එක දාන්න')||'').trim();if(!k)return;
+try{const r=await fetch('/api/data',{headers:{'X-Web-Key':k}});if(!r.ok){alert('Connect වුණේ නෑ (error '+r.status+'). WEB_KEY සහ OWNER_IDS බලන්න.');return}
+localStorage.setItem('__web',JSON.stringify({key:k}));location.reload()}catch(e){alert('Internet එක බලන්න')}}})();
+</script>
 </body>
 </html>
