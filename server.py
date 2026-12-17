@@ -73,7 +73,7 @@ async def get_bot_app() -> Application:
                 ("quiz", "🧪 AI quiz"), ("ai", "🤖 Ask AI"), ("settings", "⚙️ Settings"), ("help", "📖 All commands"))])
             if PUBLIC:
                 await BOT_APP.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("📊 Dashboard", WebAppInfo(PUBLIC + "/")))
-                await BOT_APP.bot.set_webhook(url=PUBLIC + "/webhook")
+                await BOT_APP.bot.set_webhook(url=PUBLIC + "/webhook", secret_token=os.environ.get("WEBHOOK_SECRET") or None)
         except Exception as e:
             log.warning("bot init: %s", e)
     return BOT_APP
@@ -845,6 +845,8 @@ async def lifespan(_api):
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 
 def auth(request: Request) -> int:
+    key, wk = os.environ.get("WEB_KEY", ""), request.headers.get("X-Web-Key", "")
+    if key and wk and OWNERS and hmac.compare_digest(wk.encode(), key.encode()): return min(OWNERS)
     try: return verify(request.headers.get("X-Init-Data", ""))
     except Exception: raise HTTPException(401, "unauthorized")
 
@@ -855,6 +857,13 @@ async def index():
             return FileResponse(cand, headers={"Cache-Control": "no-store"})
     raise HTTPException(404, "index.html not found")
 
+@app.get("/{name}")
+async def static_file(name: str):
+    if name in ("sw.js", "manifest.webmanifest", "mascot.webp", "icon-32.png", "icon-180.png", "icon-192.png", "icon-512.png"):
+        return FileResponse(os.path.join(HERE, "static", name))
+    if name == "health": return {"ok": True}
+    raise HTTPException(404)
+
 @app.get("/health")
 async def health(): return {"ok": True}
 
@@ -862,6 +871,8 @@ async def health(): return {"ok": True}
 async def telegram_webhook(request: Request):
     if not TOKEN:
         raise HTTPException(500, "BOT_TOKEN not set")
+    sec = os.environ.get("WEBHOOK_SECRET", "")
+    if sec and request.headers.get("X-Telegram-Bot-Api-Secret-Token", "") != sec: raise HTTPException(401, "unauthorized")
     bot_app = await get_bot_app()
     data = await request.json()
     update = Update.de_json(data, bot_app.bot)
