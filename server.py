@@ -859,7 +859,7 @@ async def index():
 
 @app.get("/{name}")
 async def static_file(name: str):
-    if name in ("sw.js", "manifest.webmanifest", "mascot.webp", "icon-32.png", "icon-180.png", "icon-192.png", "icon-512.png"):
+    if name in ("index.html", "sw.js", "manifest.webmanifest", "mascot.webp", "icon-32.png", "icon-180.png", "icon-192.png", "icon-512.png"):
         return FileResponse(os.path.join(HERE, "static", name))
     if name == "health": return {"ok": True}
     raise HTTPException(404)
