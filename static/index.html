@@ -950,48 +950,56 @@ try{const r=await fetch('/api/data',{headers:{'X-Web-Key':k}});if(!r.ok){alert('
 localStorage.setItem('__web',JSON.stringify({key:k}));location.reload()}catch(e){alert('Internet එක බලන්න')}}})();
 </script>
 <style>
-:root:root{--bg:#ecebf1!important;--card:#fff!important;--inp:#f5f4f8!important;--bg2:#e3e1ea!important;--text:#15131a!important;--mute:#77737f!important;--ac:#e61cc4!important;--on-ac:#fff!important;--blue:#e61cc4!important;--line:transparent!important}
-:root[data-theme=dark]:root{--bg:#100e15!important;--card:#1c1924!important;--inp:#26222f!important;--bg2:#332e3f!important;--text:#f6f3fa!important;--mute:#a29cae!important}
-body{background-image:none!important}
-body>nav,#bn{display:none!important}
-body>section{max-width:600px}
-.card{border-radius:28px!important;box-shadow:0 14px 30px -22px #3b225566!important}
-.item,.li{background:var(--card)!important;border-radius:999px!important;padding:12px 18px!important;margin-bottom:9px}
-button:not(.del){border-radius:999px!important}
-input,select,textarea{border:0!important;border-radius:18px!important;padding:13px 16px}
-h2{font-size:2rem;letter-spacing:-.03em}
+:root:root{--bg:#f6f6fd!important;--card:#fff!important;--inp:#f1f1fb!important;--bg2:#e6e6f7!important;--text:#14153d!important;--mute:#71739a!important;--ac:#5b50e6!important;--on-ac:#fff!important;--blue:#5b50e6!important;--line:#ececf8!important}
+:root[data-theme=dark]:root{--bg:#0e0f24!important;--card:#181a36!important;--inp:#232548!important;--bg2:#2e315c!important;--text:#f1f1ff!important;--mute:#9fa1c8!important;--line:#2a2d55!important}
+body{background-image:none!important}body>nav,#bn,#syn{display:none!important}
+.card{border:1px solid var(--line)!important;border-radius:18px!important;box-shadow:0 8px 24px -18px #3a2fb055!important}
+.item,.li{background:var(--card)!important;border:1px solid var(--line);border-radius:14px!important;margin-bottom:8px}
+button:not(.del){border-radius:12px!important}input,select,textarea{border:1px solid var(--line)!important;border-radius:12px!important}
 #hero>:not(#home){display:none!important}
-#home>*{margin-bottom:16px}
-.hd{display:flex;justify-content:space-between;align-items:center}.hd b{font-size:1.9rem;line-height:1.1}.hd img{width:58px;height:58px;border-radius:50%;background:#fff}
-.cls{background:linear-gradient(135deg,#f9d4f1,#dcd6ff);color:#15131a;border-radius:32px;padding:22px;display:flex;justify-content:space-between;align-items:center}.cls b{display:block;font-size:2rem}.cls img{width:110px}
-.dys,.an{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;font-size:.75rem}
-.dys span{background:var(--card);border-radius:99px;padding:12px 0}.dys .on{background:var(--ac);color:#fff}
-.an i{display:flex;align-items:flex-end;height:150px;border-radius:99px;overflow:hidden;background:var(--card);margin-bottom:6px}.an u{width:100%;background:#cfc8ff;border-radius:99px}.an span:nth-child(odd) u{background:#f5bde8}.an span:nth-child(3n) u{background:#bfe3f7}
-.row{display:flex;gap:14px;align-items:center;width:100%;border:0;background:var(--card);color:var(--text);font:600 .95rem var(--f);padding:10px;margin-bottom:9px;text-align:left}.row i{font-style:normal;width:44px;height:44px;border-radius:50%;background:var(--inp);display:grid;place-items:center;flex:none}
-#dock{position:fixed;z-index:70;left:50%;transform:translateX(-50%);bottom:calc(12px + env(safe-area-inset-bottom,0px));display:flex;gap:6px;background:var(--card);padding:8px;border-radius:99px;box-shadow:0 12px 34px -10px #3b225577}
-#dock button,#more button{border:0;background:var(--inp);color:var(--text);font:700 .8rem var(--f);padding:13px 15px;white-space:nowrap}
-#dock button.on{background:var(--ac);color:#fff}
-#more{position:fixed;z-index:69;left:12px;right:12px;bottom:92px;max-width:520px;margin:auto;background:var(--card);border-radius:30px;padding:16px;display:flex;flex-wrap:wrap;gap:8px;box-shadow:0 12px 40px -10px #0006}#more[hidden]{display:none}
-#wel{position:fixed;inset:0;z-index:999;background:var(--card);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:28px;gap:18px}#wel img{width:min(72vw,300px);background:#f9d4f1;border-radius:50%}#wel h1{font-size:2.4rem;line-height:1.05}#wel button{border:0;background:var(--ac);color:#fff;font:700 1rem var(--f);padding:17px 60px}
-@media(min-width:900px){body{padding-left:210px!important}#dock{left:16px;top:90px;bottom:auto;transform:none;flex-direction:column;border-radius:30px;width:180px}#more{left:210px;top:90px;bottom:auto;right:auto}body>section{max-width:980px}#home{display:grid;grid-template-columns:1fr 1fr;gap:0 22px;align-items:start}.hd{grid-column:1/-1}}
+#home{display:grid;gap:14px}
+.cd{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;min-width:0}
+.st{display:grid;grid-template-columns:1fr 1fr;gap:10px}.st b{display:block;font-size:1.8rem}.st small{color:var(--mute)}
+.go{background:linear-gradient(135deg,#8275f5,#4f43d8);color:#fff;border:0}.go b{font-size:1.6rem;display:block}
+.ring{width:140px;height:140px;border-radius:50%;margin:10px auto;display:grid;place-items:center;background:conic-gradient(#5b50e6 calc(var(--p)*1%),var(--bg2) 0)}.ring b{width:108px;height:108px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:1.7rem}
+.row{display:flex;gap:12px;width:100%;border:0;border-bottom:1px solid var(--line);background:none;color:var(--text);font:600 .92rem var(--f);padding:12px 0;text-align:left}
+svg.ln{width:100%;height:120px;overflow:visible}
+#dock{position:fixed;z-index:70;left:0;right:0;bottom:0;display:flex;justify-content:space-around;background:var(--card);border-top:1px solid var(--line);padding:8px 6px calc(8px + env(safe-area-inset-bottom,0px))}
+#dock button,#more button,#set button{border:0;background:none;color:var(--mute);font:700 .78rem var(--f);padding:11px 12px;text-align:left}
+#dock button.on{background:var(--inp);color:var(--ac)}
+#more,#set{position:fixed;z-index:71;left:12px;right:12px;bottom:80px;max-width:420px;margin:auto;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:6px;box-shadow:0 16px 40px -12px #0007}#more[hidden],#set[hidden]{display:none}
+#set p{grid-column:1/-1;margin:4px}#set button{background:var(--inp);color:var(--text)}
+@media(min-width:900px){body{padding-left:230px!important}#dock{top:0;right:auto;width:220px;flex-direction:column;justify-content:flex-start;gap:4px;border:0;border-right:1px solid var(--line);padding:80px 14px}body>section{max-width:1100px}#home{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}.st{grid-template-columns:repeat(4,1fr)}#set,#more{left:240px;bottom:20px;right:auto;width:400px}}
 </style>
 <script>
-(()=>{const el=(t,id,h)=>{const e=document.createElement(t);e.id=id;e.innerHTML=h||'';return e};
-const home=el('div','home');document.getElementById('hero').prepend(home);
-const btn=([i,t])=>`<button data-go="${i}">${t}</button>`;
-const dock=el('div','dock',[['hero','🏠 Home'],['study','📚'],['marks','📈'],['focus','⏱️']].map(btn).join('')+'<button id="mb">☰</button>');
-const more=el('div','more',[['discipline','✅ Habits'],['plan','🗓️ Plan'],['mist','❌ Mistakes'],['planner','📌 Planner'],['papers','📝 Papers'],['targets','🎯 Targets'],['ai','🤖 AI'],['roadmap','🧭 Roadmap'],['notes','📒 Notes'],['dream','🌟 Dream']].map(btn).join(''));more.hidden=true;document.body.append(dock,more);
-function draw(){const now=new Date(),key=n=>{const d=new Date(now);d.setDate(d.getDate()-(now.getDay()+6)%7+n);return d},T=dk(now),log=store.get('hlog',{}),done=log[T]||[],days=[0,1,2,3,4,5,6].map(key),
- pct=d=>habits.length?Math.round(habits.filter(h=>(log[dk(d)]||[]).includes(h.id)).length/habits.length*100):0;
- home.innerHTML=`<div class="hd"><b>Hello,<br>${esc(store.get('name2','OSHAN dev'))}</b><img src="mascot.webp" alt=""></div>
-<div class="cls"><div>A/L comeback<b>දවස් ${Math.max(0,Math.ceil((new Date(store.get('exam','2027-08-02'))-now)/864e5))}</b>අද ${pct(now)}% ඉවරයි</div><img src="mascot.webp" alt=""></div>
-<div class="dys">${days.map(d=>`<span class="${dk(d)==T?'on':''}">${d.getDate()}<br>${d.toDateString().slice(0,3)}</span>`).join('')}</div>
-<div><h3>Analytics</h3><br><div class="an">${days.map(d=>`<span><i><u style="height:${pct(d)}%"></u></i>${d.toDateString()[0]}<br>${pct(d)}%</span>`).join('')}</div></div>
-<div><h3>අද වැඩ</h3><br>${habits.map(h=>`<button class="row" data-t="${esc(h.id)}"><i>${done.includes(h.id)?'✅':'📘'}</i>${esc(h.t)}</button>`).join('')}</div>`}
-document.addEventListener('click',e=>{const t=e.target.closest('[data-t]');if(t)tog(dk(new Date()),t.dataset.t);if(e.target.closest('#mb'))more.hidden=!more.hidden;else if(e.target.closest('[data-go]'))more.hidden=true;
- setTimeout(()=>{draw();const c=document.querySelector('body>section.cur');dock.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on',c&&c.id==b.dataset.go))},60)});
-draw();dock.firstChild.classList.add('on');addEventListener('focus',draw);
-if(!localStorage.getItem('__wel')){const w=el('div','wel','<img src="mascot.webp" alt=""><h1>Thrilled to join your learning journey!</h1><p>ඔයාගේ comeback එක අද පටන්.</p><button>Continue</button>');document.body.append(w);w.querySelector('button').onclick=()=>{localStorage.setItem('__wel',1);w.remove()}}})();
+(()=>{const el=(id,h)=>{const e=document.createElement('div');e.id=id;e.innerHTML=h||'';return e},
+btn=([i,t])=>`<button data-go="${i}">${t}</button>`,home=el('home');document.getElementById('hero').prepend(home);
+const dock=el('dock',[['hero','🏠 Home'],['study','📚 Study'],['discipline','✅ Habits'],['marks','📈 Marks']].map(btn).join('')+'<button id="mb">☰ More</button><button id="sb">⚙️ Settings</button>'),
+more=el('more',[['focus','⏱️ Focus'],['plan','🗓️ Plan'],['mist','❌ Mistakes'],['planner','📌 Planner'],['papers','📝 Papers'],['targets','🎯 Goals'],['ai','🤖 AI'],['roadmap','🧭 Roadmap'],['notes','📒 Notes'],['dream','🌟 Dream']].map(btn).join('')),
+set=el('set','<p><b>Sync</b></p><p id="ss"></p><button id="sk">🔗 WEB_KEY connect</button><button id="sn">🔄 දැන් sync</button><button id="su">⬆️ මේ device data upload</button><button id="so">🤖 AI settings</button>');
+more.hidden=set.hidden=true;document.body.append(dock,more,set);const $$=i=>document.getElementById(i);
+async function check(){const s=$$('ss');if(!window.__HDR){s.textContent='❌ Connect වෙලා නෑ. WEB_KEY දාන්න.';return}s.textContent='බලනවා…';
+ try{const r=await fetch('/api/data',{headers:window.__HDR,cache:'no-store'});if(!r.ok){s.textContent=r.status==401?'❌ 401: WEB_KEY හෝ OWNER_IDS වැරදියි':'❌ '+r.status+': server / Supabase අවුලක්';return}
+ const n=Object.keys((await r.json()).data).length,p=Object.keys(JSON.parse(localStorage.getItem('__dirty')||'{}')).length;s.textContent=`✅ Connected. Cloud items ${n}, යවන්න තියෙන ${p}`}catch(e){s.textContent='📴 Offline. Online ආවම sync වෙයි.'}}
+$$('sk').onclick=()=>{const k=(prompt('WEB_KEY එක දාන්න')||'').trim();if(k){localStorage.setItem('__web',JSON.stringify({key:k}));location.reload()}};
+$$('sn').onclick=()=>location.reload();
+$$('su').onclick=()=>{if(!confirm('මේ device එකේ data cloud එකේ data උඩින් ලියවෙනවා. හරිද?'))return;const d={};Object.keys(localStorage).forEach(k=>{if(k[0]!='_'&&k!='gkey'&&k!='gmodel')d[k]=1});localStorage.setItem('__dirty',JSON.stringify(d));location.reload()};
+$$('so').onclick=()=>{set.hidden=true;$$('abS')?.click()};
+function draw(){const now=new Date(),log=store.get('hlog',{}),done=log[dk(now)]||[],
+ pc=d=>habits.length?Math.round(habits.filter(h=>(log[dk(d)]||[]).includes(h.id)).length/habits.length*100):0,
+ w=[6,5,4,3,2,1,0].map(n=>{const d=new Date(now);d.setDate(d.getDate()-n);return pc(d)}),pts=w.map((v,i)=>`${i*50},${100-v}`).join(' ');
+ let streak=0;for(const d=new Date(now);(log[dk(d)]||[]).length;d.setDate(d.getDate()-1))streak++;
+ const n=habits.filter(h=>done.includes(h.id)).length,left=Math.max(0,Math.ceil((new Date(store.get('exam','2027-08-02'))-now)/864e5));
+ home.innerHTML=`<div class="wide">Hello,<h2>${esc(store.get('name2','OSHAN dev'))} 👋</h2></div>
+<div class="st wide">${[['Exam එකට',left,'දවස්'],['අද වැඩ',habits.length,'total'],['ඉතුරු',habits.length-n,'pending'],['Streak',streak,'🔥 days']].map(a=>`<div class="cd"><small>${a[0]}</small><b>${a[1]}</b><small>${a[2]}</small></div>`).join('')}</div>
+<div class="cd go wide" data-go="focus">Continue learning<b>Focus session එකක් පටන් ගන්න ▶</b></div>
+<div class="cd"><h3>අද Schedule</h3>${habits.map(h=>`<button class="row" data-t="${esc(h.id)}">${done.includes(h.id)?'✅':'🟣'} <span>${esc(h.t)}</span></button>`).join('')}</div>
+<div class="cd"><h3>Learning progress</h3><div class="ring" style="--p:${pc(now)}"><b>${pc(now)}%</b></div></div>
+<div class="cd wide"><h3>දවස් 7 performance</h3><br><svg class="ln" viewBox="0 0 300 100" preserveAspectRatio="none"><polygon points="0,100 ${pts} 300,100" fill="#5b50e622"/><polyline points="${pts}" fill="none" stroke="#5b50e6" stroke-width="3" vector-effect="non-scaling-stroke"/></svg></div>`}
+document.addEventListener('click',e=>{const c=s=>e.target.closest(s),t=c('[data-t]');if(t)tog(dk(new Date()),t.dataset.t);
+ if(c('#mb')){more.hidden=!more.hidden;set.hidden=true}else if(c('#sb')){set.hidden=!set.hidden;more.hidden=true;if(!set.hidden)check()}else if(c('[data-go]'))more.hidden=set.hidden=true;
+ setTimeout(()=>{draw();const s=document.querySelector('body>section.cur');dock.querySelectorAll('[data-go]').forEach(b=>b.classList.toggle('on',s&&s.id==b.dataset.go))},60)});
+draw();dock.firstChild.classList.add('on')})();
 </script>
 </body>
 </html>
