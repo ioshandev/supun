@@ -747,15 +747,32 @@ async def cmd_day(update, ctx):
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
 
+async def post_day_photo(bot, uid, D, m):
+    from telegram import InputMediaPhoto
+    key = "_day_" + ds(today())
+    old = (await db_load(uid)).get(key) or {"f": [], "m": [], "c": []}
+    if len(old["f"]) >= 10: old = {"f": [], "m": [], "c": []}  # album max is 10: start a second one
+    files = old["f"] + [m.photo[-1].file_id]
+    notes = old["c"] + ([m.caption[:150]] if m.caption else [])
+    cap = (day_text(D) + f"\n🖼 {len(files)}\n" + esc("\n".join(notes)))[:1000]
+    tid = await month_topic(bot, uid)
+    if len(files) == 1:
+        sent = [await bot.send_photo(GROUP, files[0], caption=cap, parse_mode="HTML", message_thread_id=tid)]
+    else:
+        media = [InputMediaPhoto(f, caption=cap if n == 0 else None, parse_mode="HTML") for n, f in enumerate(files)]
+        sent = await bot.send_media_group(GROUP, media, message_thread_id=tid)
+    await db_put(uid, {key: {"f": files, "m": [x.message_id for x in sent], "c": notes}})
+    for mid in old["m"]:  # remove the previous post only after the new one is saved
+        try: await bot.delete_message(GROUP, mid)
+        except Exception as e: log.warning("delete old post: %s", e)
+
 async def on_photo(update, ctx):
     uid, D = await ctx_data(update)
     if not uid: return
     m = update.effective_message
     if GROUP and uid in OWNERS and not (m.caption or "").lower().startswith("ai"):
         try:
-            cap = esc((m.caption or "")[:500]) + "\n" + day_text(D)
-            await ctx.bot.copy_message(GROUP, m.chat_id, m.message_id, caption=cap, parse_mode="HTML",
-                                       message_thread_id=await month_topic(ctx.bot, uid))
+            await post_day_photo(ctx.bot, uid, D, m)
             await m.reply_text("✅ මේ මාසේ folder එකට දැම්මා")
         except Exception as e:
             log.exception(e); await m.reply_text(f"⚠️ Upload වුණේ නෑ: {e}")
