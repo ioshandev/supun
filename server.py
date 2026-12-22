@@ -56,6 +56,7 @@ def build_bot_app() -> Application:
         bot.add_handler(CommandHandler(n, page_cmd(pg)))
     bot.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, auto_react, block=False), group=-1)
     bot.add_handler(CallbackQueryHandler(on_cb))
+    bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     return bot
@@ -722,10 +723,43 @@ async def ai_chat(ctx, chat, text, D=None, image=None, msg=None):
         await out(ans)
     except Exception as e: log.exception(e); await out("⚠️ AI error — ටිකකින් නැවත try කරන්න")
 async def ai_reply(update, ctx, text, D=None): return await ai_chat(ctx, update.effective_chat.id, text, D, msg=update.effective_message)
+# ============================================================ Monthly archive + reminders
+GROUP = int(os.environ.get("GROUP_ID", "0") or 0)
+
+async def month_topic(bot, uid):
+    key = "_topic_" + ds(today())[:7]
+    tid = (await db_load(uid)).get(key)
+    if not tid:
+        tid = (await bot.create_forum_topic(GROUP, "📁 " + ds(today())[:7])).message_thread_id
+        await db_put(uid, {key: tid})
+    return tid
+
+def day_text(D):
+    return (f"📊 <b>{ds(today())} report</b>\n⏱️ {study_on(D, today()):.1f}h\n"
+            f"✅ Habits {round(day_pct(D, ds(today())) * 100)}%\n🔥 Streak {streak(D)}")
+
+async def cmd_day(update, ctx):
+    uid, D = await ctx_data(update)
+    if not uid or uid not in OWNERS or not GROUP: return
+    try:
+        await ctx.bot.send_message(GROUP, day_text(D), parse_mode="HTML", message_thread_id=await month_topic(ctx.bot, uid))
+        await update.effective_message.reply_text("✅ Report එක group එකට දැම්මා")
+    except Exception as e:
+        log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
+
 async def on_photo(update, ctx):
     uid, D = await ctx_data(update)
     if not uid: return
     m = update.effective_message
+    if GROUP and uid in OWNERS and not (m.caption or "").lower().startswith("ai"):
+        try:
+            cap = esc((m.caption or "")[:500]) + "\n" + day_text(D)
+            await ctx.bot.copy_message(GROUP, m.chat_id, m.message_id, caption=cap, parse_mode="HTML",
+                                       message_thread_id=await month_topic(ctx.bot, uid))
+            await m.reply_text("✅ මේ මාසේ folder එකට දැම්මා")
+        except Exception as e:
+            log.exception(e); await m.reply_text(f"⚠️ Upload වුණේ නෑ: {e}")
+        return
     try:
         f = await m.photo[-1].get_file(); raw = bytes(await f.download_as_bytearray())
         await ai_chat(ctx, m.chat_id, m.caption or "මේ ප්‍රශ්නය/පිටුව කියවලා step by step පැහැදිලි කරලා විසඳන්න.", D, image=base64.b64encode(raw).decode(), msg=m)
@@ -877,6 +911,17 @@ async def telegram_webhook(request: Request):
     data = await request.json()
     update = Update.de_json(data, bot_app.bot)
     await bot_app.process_update(update)
+    return {"ok": True}
+
+@app.get("/api/cron")
+async def cron(request: Request, t: str = "am"):
+    sec = os.environ.get("CRON_SECRET", "")
+    if not sec or request.headers.get("Authorization", "") != f"Bearer {sec}": raise HTTPException(401, "unauthorized")
+    bot_app = await get_bot_app()
+    for uid in OWNERS:
+        D = await db_load(uid)  # daily query also keeps Supabase active
+        msg = "🌅 සුබ උදෑසනක්! අද පොඩි පියවරක් හරි ඉස්සරහට." if t == "am" else "🌙 Task photo එක දාලා /day යවන්න.\n\n" + day_text(D)
+        await bot_app.bot.send_message(uid, msg, parse_mode="HTML")
     return {"ok": True}
 
 @app.get("/api/data")

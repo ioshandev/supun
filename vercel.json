@@ -1,0 +1,1 @@
+{"crons":[{"path":"/api/cron?t=am","schedule":"0 0 * * *"},{"path":"/api/cron?t=pm","schedule":"30 15 * * *"}]}
