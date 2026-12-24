@@ -34,6 +34,7 @@ HC: httpx.AsyncClient | None = None
 BOT_APP: Application | None = None
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "assets")
+if not os.path.isdir(ASSETS): ASSETS = os.path.dirname(os.path.abspath(__file__))
 BRAND, TAGLINE = "OmegaVX", "BEYOND LIMITS"
 SIN_DAYS = ["සඳුදා", "අඟහරුවාදා", "බදාදා", "බ්‍රහස්පතින්දා", "සිකුරාදා", "සෙනසුරාදා", "ඉරිදා"]
 DEFSYL = json.load(open(os.path.join(HERE, "defsyl.json"), encoding="utf8"))
@@ -58,6 +59,7 @@ def build_bot_app() -> Application:
     bot.add_handler(CallbackQueryHandler(on_cb))
     bot.add_handler(CommandHandler("analyse", cmd_analyse))
     bot.add_handler(CommandHandler("month", cmd_month))
+    bot.add_handler(CommandHandler("chart", cmd_chart))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -819,7 +821,7 @@ async def sync_marks(bot, uid):
                     try: vals.append(float(r[part]))
                     except Exception: pass
                 if not vals: continue
-                name = f"{SUBJ.get(subj, subj)} {'Past Papers' if past else 'Class Papers'}"
+                name = f"{'Maths' if subj in ('Pure', 'Applied') else SUBJ.get(subj, subj)} {'Past Papers' if past else 'Class Papers'}"
                 label = f"{SUBJ.get(subj, subj)} · {paper}" + (f" · {part.upper()}" if past else "")
                 old = st["m"].get(label)
                 if old and old[1] == vals: continue
@@ -836,6 +838,9 @@ async def sync_marks(bot, uid):
 _db_put = db_put
 async def db_put(uid, patch):
     res = await _db_put(uid, patch)
+    if GROUP and uid in OWNERS and any(not k.startswith("_") for k in patch):
+        try: await post_progress((await get_bot_app()).bot, uid)
+        except Exception as e: log.warning("progress: %s", e)
     if MARKS_GROUP and uid in OWNERS and MK in patch:
         try: await sync_marks((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("marks analysis: %s", e)
@@ -845,6 +850,13 @@ async def cmd_analyse(update, ctx):
     uid, D = await ctx_data(update)
     if uid not in OWNERS or not GROUP: return
     try:
+        st = (await db_load(uid)).get(f"_ana{MARKS_GROUP}") or {"t": {}, "m": {}}
+        for subj in ("Physics", "Chemistry", "Maths"):
+            for kind in ("Class Papers", "Past Papers"):
+                n = f"{subj} {kind}"
+                if n not in st["t"]:
+                    st["t"][n] = (await ctx.bot.create_forum_topic(MARKS_GROUP, "📈 " + n)).message_thread_id
+                    await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
         await sync_marks(ctx.bot, uid); await update.effective_message.reply_text("✅ Marks analysis update වුණා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
@@ -862,21 +874,68 @@ def month_text(D, ym):
         if v: out.append(f"📘 {SUBJ.get(subj, subj)}: {len(v)} papers, avg {sum(v) / len(v):.1f} (all time)")
     return "\n".join(out)
 
+def week_hours():
+    start = today() - timedelta((today().weekday() + 1) % 7)
+    return [start + timedelta(n) for n in range(7)]
+
+def weekly_img(D):  # plots onto the OmegaVX template
+    im = Image.open(os.path.join(ASSETS, "week_bg.jpg")).convert("RGB"); dr = ImageDraw.Draw(im); pur = (90, 30, 220)
+    marks = [(0, 810), (3, 755), (6, 701), (9, 648), (12, 592), (15, 531), (24, 444)]
+    def y(h):
+        for (a, ya), (b, yb) in zip(marks, marks[1:]):
+            if h <= b: return ya + (h - a) / (b - a) * (yb - ya)
+        return 444
+    xs = [171, 291, 413, 534, 660, 783, 904]
+    vals = [study_on(D, d) for d in week_hours() if d <= today()]
+    pts = [(x, y(v)) for x, v in zip(xs, vals)]
+    if len(pts) > 1: dr.line(pts, fill=pur, width=6)
+    for (x, py), v in zip(pts, vals):
+        dr.ellipse((x - 9, py - 9, x + 9, py + 9), fill=pur)
+        if v: _txt(dr, (x, py - 26), f"{v:.1f}h", 22, (20, 12, 60))
+    if sum(vals):
+        dr.rectangle((405, 975, 960, 1045), fill=im.getpixel((960, 1000)))
+        _txt(dr, (420, 995), f"This week: {sum(vals):.1f}h", 30, (20, 12, 60), anchor="lm")
+        _txt(dr, (420, 1030), f"Daily average: {sum(vals) / len(vals):.1f}h", 24, pur, anchor="lm")
+    b = io.BytesIO(); im.save(b, "JPEG", quality=92); b.seek(0); b.name = "week.jpg"; return b
+
+def month_img(D, ym):
+    y_, m = map(int, ym.split("-")); d = date(y_, m, 1); vals = []
+    while d.month == m: vals.append(study_on(D, d) if d <= today() else 0); d += timedelta(1)
+    im = Image.new("RGB", (1024, 700), (240, 238, 255)); dr = ImageDraw.Draw(im); pur = (90, 30, 220); ink = (20, 12, 60)
+    _txt(dr, (50, 55), f"OmegaVX · Monthly Progress {ym}", 36, ink, anchor="lm")
+    _txt(dr, (50, 105), f"Total {sum(vals):.1f}h · Daily target 15h", 26, pur, anchor="lm")
+    y = lambda h: 620 - min(h, 24) / 24 * 460
+    for h in (0, 6, 12, 15, 18, 24):
+        dr.line([(80, y(h)), (990, y(h))], fill=pur if h == 15 else (215, 210, 245), width=3 if h == 15 else 1)
+        _txt(dr, (68, y(h)), f"{h}h", 20, ink, anchor="rm")
+    for n, v in enumerate(vals):
+        x = 92 + n * 29
+        if v: dr.rectangle((x, y(v), x + 20, 620), fill=pur)
+        _txt(dr, (x + 10, 648), str(n + 1), 16, ink)
+    b = io.BytesIO(); im.save(b, "JPEG", quality=92); b.seek(0); b.name = "month.jpg"; return b
+
 async def post_progress(bot, uid, ym=None):
     from telegram import InputMediaPhoto
     D = await db_load(uid); st = D.get("_prog") or {}
     if "t" not in st: st["t"] = (await bot.create_forum_topic(GROUP, "📊 Progress")).message_thread_id
-    cur = ds(today())[:7]; prev = ds(today().replace(day=1) - timedelta(1))[:7]
     if ym:
-        await bot.send_message(GROUP, month_text(D, ym), message_thread_id=st["t"])
+        await bot.send_photo(GROUP, month_img(D, ym), caption=month_text(D, ym), message_thread_id=st["t"])
     else:
-        cap = (month_text(D, cur) + "\n\n" + month_text(D, prev).split("\n")[0])[:1000]
-        week = ds(today() - timedelta((today().weekday() + 1) % 7))
-        if st.get("w") == week:
-            try: await bot.edit_message_media(InputMediaPhoto(weekly_img(D), caption=cap), chat_id=GROUP, message_id=st["id"])
-            except Exception as e: log.warning("progress edit: %s", e)
-        else:
-            st["id"] = (await bot.send_photo(GROUP, weekly_img(D), caption=cap, message_thread_id=st["t"])).message_id; st["w"] = week
+        cur = ds(today())[:7]; wk = week_hours()
+        hrs = [study_on(D, d) for d in wk if d <= today()]
+        jobs = [("week", ds(wk[0]), str(hrs), lambda: weekly_img(D), f"📅 Week {ds(wk[0])} → {ds(wk[-1])} · {sum(hrs):.1f}h"),
+                ("month", cur, month_text(D, cur), lambda: month_img(D, cur), month_text(D, cur))]
+        for name, period, sig, img, cap in jobs:
+            old = st.get(name)
+            if old and old[0] == period:
+                if old[2] == sig: continue
+                try: await bot.edit_message_media(InputMediaPhoto(img(), caption=cap[:1000]), chat_id=GROUP, message_id=old[1])
+                except Exception as e:
+                    log.warning("progress edit: %s", e); continue
+                st[name] = [period, old[1], sig]
+            else:
+                sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"])
+                st[name] = [period, sent.message_id, sig]
     await _db_put(uid, {"_prog": st})
 
 async def cmd_month(update, ctx):
@@ -888,6 +947,20 @@ async def cmd_month(update, ctx):
         await post_progress(ctx.bot, uid, a); await update.effective_message.reply_text("✅ Progress topic එකට දැම්මා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text("⚠️ /month හෝ /month 2026-11 විදිහට යවන්න")
+
+async def cmd_chart(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS: return
+    q = " ".join(ctx.args).lower(); found = 0
+    for subj, series in (D.get(MK) or {}).items():
+        for paper, rows in series.items():
+            vals = []
+            for r in rows:
+                try: vals.append(float(r["final"]))
+                except Exception: pass
+            if vals and q and q in f"{subj} {paper}".lower():
+                await update.effective_message.reply_photo(marks_img(f"{subj} · {paper}", vals)); found += 1
+    if not found: await update.effective_message.reply_text("උදා: /chart cd  හෝ  /chart physics")
 
 async def on_photo(update, ctx):
     uid, D = await ctx_data(update)
