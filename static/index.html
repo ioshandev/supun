@@ -1003,5 +1003,39 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-t]');if(t)
 draw();dock.firstChild.classList.add('on');addEventListener('focus',draw);
 if(!localStorage.getItem('__wel')){const w=el('div','wel','<img src="mascot.webp" alt=""><h1>Thrilled to join your learning journey!</h1><p>ඔයාගේ comeback එක අද පටන්.</p><button>Continue</button>');document.body.append(w);w.querySelector('button').onclick=()=>{localStorage.setItem('__wel',1);w.remove()}}})();
 </script>
+<style>body{padding-bottom:110px!important}.hd b br{display:none}#sb{display:none!important}#hero>#cal{display:block!important}
+#cal{background:var(--card);border-radius:28px;padding:16px;margin-top:16px}#cal .g{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;text-align:center}#cal .g button{border:0;background:var(--inp);color:var(--text);padding:10px 0;font:600 .8rem var(--f)}#cal .g .p{background:#2563eb;color:#fff}#cal header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}</style>
+<script>(()=>{const c=document.createElement('div');c.id='cal';document.getElementById('hero').append(c);let off=0,sel='';
+function draw(){const n=new Date(),m=new Date(n.getFullYear(),n.getMonth()+off,1),len=new Date(m.getFullYear(),m.getMonth()+1,0).getDate(),log=store.get('hlog',{});
+let g='<span></span>'.repeat(m.getDay());for(let d=1;d<=len;d++){const k=dk(new Date(m.getFullYear(),m.getMonth(),d));g+=`<button data-d="${k}" class="${(log[k]||[]).length?'p':''}">${d}</button>`}
+c.innerHTML=`<header><button data-m="-1">‹</button><b>${m.toLocaleString('en',{month:'long',year:'numeric'})}</b><button data-m="1">›</button></header><div class="g">${g}</div>`+(sel?`<p><b>${sel}</b></p>`+habits.map(x=>`<p>${(log[sel]||[]).includes(x.id)?'✅':'⬜'} ${esc(x.t)}</p>`).join(''):'')}
+c.onclick=e=>{const a=e.target.closest('[data-m]'),b=e.target.closest('[data-d]');if(a){off+=+a.dataset.m;sel=''}if(b)sel=b.dataset.d;if(a||b){e.stopPropagation();draw()}};draw();addEventListener('focus',draw);
+const dock=document.getElementById('dock'),mb=document.getElementById('mb'),f=dock.querySelector('[data-go=focus]'),more=document.getElementById('more'),p=more.querySelector('[data-go=papers]');
+if(p){p.textContent='📝 Papers';dock.insertBefore(p,mb)}if(f){f.textContent='⏱️ Focus';more.prepend(f)}
+const sy=document.createElement('button');sy.textContent='🔄 Sync';sy.onclick=e=>{e.stopPropagation();more.hidden=true;document.getElementById('sb').click()};more.append(sy)})();</script>
+<style>body,button,input,select{font-family:'Noto Sans Sinhala',system-ui,sans-serif}#home h3,#home h2{line-height:1.35}#pm{display:grid;gap:8px;margin-top:14px;background:var(--card);border-radius:24px;padding:16px}#pm button,.sx{border:0;background:var(--inp);color:var(--text);padding:12px;width:100%;margin-top:8px}</style>
+<script>(()=>{const $i=i=>document.getElementById(i),mk=(t,h,f)=>{const b=document.createElement(t);b.innerHTML=h;b.onclick=f;return b};
+const box=$i('gKey').parentElement,file=document.createElement('input');file.type='file';file.accept='image/*';file.hidden=true;document.body.append(file);
+const a=mk('button','🖼 Profile photo වෙනස් කරන්න',()=>file.click()),y=mk('button','🔄 Sync settings',()=>setTimeout(()=>$i('sb').click(),50));a.type=y.type='button';a.className=y.className='sx';box.append(a,y);
+file.onchange=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=256;const s=Math.min(im.width,im.height);c.getContext('2d').drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,256,256);store.set('avatar',c.toDataURL('image/jpeg',.8));paint()};im.src=URL.createObjectURL(file.files[0])};
+const home=$i('home');function paint(){const v=store.get('avatar',''),img=home.querySelector('.hd img');if(v&&img&&img.getAttribute('src')!==v)img.src=v;
+if(!home.querySelector('#pl')){const p=store.get('plan',null);if(p){const n=Math.floor((new Date(dk(new Date()))-new Date(p.start))/864e5)+1,d=document.createElement('div');d.id='pl';d.className='cls';d.dataset.go='plan';d.innerHTML=`<div>90 Day Plan<b>Day ${Math.min(90,Math.max(1,n))} / 90</b>${n<=30?'Foundation & discipline':n<=60?'Paper mastery & speed':'Exam dominance'}</div>`;home.querySelector('.cls')?.after(d)}}}
+new MutationObserver(paint).observe(home,{childList:true});paint();
+const def={Physics:{'DU Paper':[],'SR Paper':[],'Past Papers':[]},Chemistry:{'CD Paper':[],'Past Papers':[]},Pure:{'RD Paper':[],'Aja Paper':[],'Past Papers':[]},Applied:{'Aja Paper':[],'RD Paper':[],'Past Papers':[]}};
+const data=()=>store.get(MK,null)||def,save=d=>{store.set(MK,d);setTimeout(()=>location.reload(),1500)};
+const pick=(d,q)=>{const k=Object.keys(d),n=prompt(q+'\n'+k.map((x,i)=>i+1+'. '+x).join('\n'));return k[n-1]};
+const pm=document.createElement('div');pm.id='pm';pm.append(mk('b','Paper වර්ග'),
+mk('button','➕ අලුත් paper වර්ගයක්',()=>{const d=data(),s=pick(d,'Subject');if(!s)return;const n=(prompt('නම')||'').trim();if(n&&!d[s][n]){d[s][n]=[];save(d)}}),
+mk('button','✏️ නම වෙනස් කරන්න',()=>{const d=data(),s=pick(d,'Subject');if(!s)return;const o=pick(d[s],'Paper');if(!o||o=='Past Papers')return;const n=(prompt('අලුත් නම',o)||'').trim();if(n&&!d[s][n]){d[s][n]=d[s][o];delete d[s][o];save(d)}}),
+mk('button','📝 MCQ marks විතරක් දාන්න',()=>{const d=data(),s=pick(d,'Subject');if(!s)return;const p=pick(d[s],'Paper');if(!p)return;const v=parseFloat(prompt('MCQ marks (100න්)'));if(v>=0&&v<=100){d[s][p].push({final:v,mcq:v,date:dk(new Date())});save(d)}}));
+$i('marks').append(pm)})();</script>
+<style>#set{position:static!important;width:auto!important;margin-top:10px}.pg{display:grid!important;grid-template-columns:1fr 1fr!important;gap:10px}.pg>:last-child{grid-column:1/-1}.pg input{width:100%!important}</style>
+<script>(()=>{const $i=i=>document.getElementById(i),set=$i('set'),box=$i('gKey').parentElement;box.append(set);
+[...box.querySelectorAll('.sx')].filter(b=>b.textContent.includes('Sync')).forEach(b=>b.remove());
+[...$i('more').querySelectorAll('button')].filter(b=>b.textContent.includes('Sync')).forEach(b=>b.remove());
+$i('so').remove();
+$i('abS').addEventListener('click',()=>setTimeout(()=>{set.hidden=true;$i('sb').click()},80));
+const g=$i('pStart')?.parentElement.parentElement;g&&g.classList.add('pg');
+$i('study').addEventListener('click',e=>{const b=e.target.closest('button'),t=$i('typeSelect');if(!b||!t)return;const x=b.textContent;if(/class/i.test(x))t.value='Classes';else if(/self/i.test(x))t.value='SelfStudy'})})();</script>
 </body>
 </html>

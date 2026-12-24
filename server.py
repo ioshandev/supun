@@ -56,6 +56,8 @@ def build_bot_app() -> Application:
         bot.add_handler(CommandHandler(n, page_cmd(pg)))
     bot.add_handler(MessageHandler(filters.ALL & ~filters.StatusUpdate.ALL, auto_react, block=False), group=-1)
     bot.add_handler(CallbackQueryHandler(on_cb))
+    bot.add_handler(CommandHandler("analyse", cmd_analyse))
+    bot.add_handler(CommandHandler("month", cmd_month))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -766,6 +768,127 @@ async def post_day_photo(bot, uid, D, m):
         try: await bot.delete_message(GROUP, mid)
         except Exception as e: log.warning("delete old post: %s", e)
 
+# ============================================================ Weekly chart + marks analysis
+def weekly_img(D):
+    W, H = 1000, 1100; ink = (20, 12, 60); pur = (79, 20, 230)
+    im = _bg_light(W, H).convert("RGBA"); t = today(); start = t - timedelta((t.weekday() + 1) % 7)
+    days = [start + timedelta(i) for i in range(7)]; vals = [study_on(D, d) if d <= t else 0 for d in days]
+    for box in ((40, 30, 960, 190), (40, 215, 960, 880), (40, 905, 960, 1065)):
+        im = _rr(im, box, 40, (255, 255, 255, 245))
+    dr = ImageDraw.Draw(im)
+    _txt(dr, (80, 85), "OmegaVX · Weekly Study Tracker", 40, ink, anchor="lm")
+    _txt(dr, (80, 145), "Daily target 15h", 28, pur, anchor="lm")
+    y = lambda h: 800 - min(h, 24) / 24 * 500
+    for h in (0, 3, 6, 9, 12, 15, 18, 21, 24):
+        dr.line([(140, y(h)), (920, y(h))], fill=pur if h == 15 else (225, 222, 245), width=4 if h == 15 else 2)
+        _txt(dr, (120, y(h)), f"{h}h", 24, pur if h == 15 else ink, anchor="rm")
+    pts = [(175 + i * 120, y(v)) for i, v in enumerate(vals)]; n = sum(d <= t for d in days)
+    if n > 1: dr.line(pts[:n], fill=pur, width=6)
+    for (x, py), v, d in zip(pts, vals, days):
+        dr.ellipse((x - 10, py - 10, x + 10, py + 10), fill=(255, 255, 255), outline=pur, width=5)
+        if v: _txt(dr, (x, py - 30), f"{v:.1f}", 22, ink)
+        _txt(dr, (x, 835), d.strftime("%a"), 26, ink)
+    _txt(dr, (500, 955), f"Total {sum(vals):.1f}h · Average {sum(vals) / max(n, 1):.1f}h", 36, ink)
+    _txt(dr, (500, 1020), "Keep Going!" if vals[t.weekday() - 6] < 15 else "Target reached!", 30, pur)
+    b = io.BytesIO(); im.convert("RGB").save(b, "JPEG", quality=92); b.seek(0); b.name = "week.jpg"; return b
+
+def marks_img(title, vals):
+    im = Image.new("RGB", (1000, 700), (246, 246, 253)); dr = ImageDraw.Draw(im); pur = (79, 20, 230); ink = (20, 12, 60)
+    _txt(dr, (60, 60), title, 38, ink, anchor="lm")
+    _txt(dr, (60, 115), f"Latest {vals[-1]:g} · Best {max(vals):g} · Avg {sum(vals) / len(vals):.1f} · {len(vals)} papers", 26, pur, anchor="lm")
+    y = lambda v: 620 - max(0, min(v, 100)) / 100 * 440
+    for v in (0, 25, 50, 75, 100):
+        dr.line([(100, y(v)), (950, y(v))], fill=(220, 218, 240), width=2); _txt(dr, (85, y(v)), str(v), 22, ink, anchor="rm")
+    last = vals[-15:]; step = 850 / len(last)
+    for i, v in enumerate(last):
+        x = 100 + step * (i + .5); dr.rectangle((x - min(step * .3, 30), y(v), x + min(step * .3, 30), 620), fill=pur)
+        _txt(dr, (x, y(v) - 18), f"{v:g}", 22, ink); _txt(dr, (x, 648), str(len(vals) - len(last) + i + 1), 20, ink)
+    b = io.BytesIO(); im.save(b, "JPEG", quality=92); b.seek(0); b.name = "marks.jpg"; return b
+
+MARKS_GROUP = int(os.environ.get("MARKS_GROUP_ID", "0") or 0) or GROUP
+
+async def sync_marks(bot, uid):
+    from telegram import InputMediaPhoto
+    D = await db_load(uid); st = D.get(f"_ana{MARKS_GROUP}") or {"t": {}, "m": {}}
+    for subj, series in (D.get(MK) or {}).items():
+        for paper, rows in series.items():
+            past = paper == "Past Papers"
+            for part in (("final", "mcq", "seq", "essay") if past else ("final",)):
+                vals = []
+                for r in rows:
+                    try: vals.append(float(r[part]))
+                    except Exception: pass
+                if not vals: continue
+                name = f"{SUBJ.get(subj, subj)} {'Past Papers' if past else 'Class Papers'}"
+                label = f"{SUBJ.get(subj, subj)} · {paper}" + (f" · {part.upper()}" if past else "")
+                old = st["m"].get(label)
+                if old and old[1] == vals: continue
+                if name not in st["t"]:
+                    st["t"][name] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + name)).message_thread_id
+                if old:
+                    await bot.edit_message_media(InputMediaPhoto(marks_img(label, vals), caption=label), chat_id=MARKS_GROUP, message_id=old[0])
+                    mid = old[0]
+                else:
+                    mid = (await bot.send_photo(MARKS_GROUP, marks_img(label, vals), caption=label, message_thread_id=st["t"][name])).message_id
+                st["m"][label] = [mid, vals]
+                await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
+
+_db_put = db_put
+async def db_put(uid, patch):
+    res = await _db_put(uid, patch)
+    if MARKS_GROUP and uid in OWNERS and MK in patch:
+        try: await sync_marks((await get_bot_app()).bot, uid)
+        except Exception as e: log.warning("marks analysis: %s", e)
+    return res
+
+async def cmd_analyse(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS or not GROUP: return
+    try:
+        await sync_marks(ctx.bot, uid); await update.effective_message.reply_text("✅ Marks analysis update වුණා")
+    except Exception as e:
+        log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
+
+def month_text(D, ym):
+    y, m = map(int, ym.split("-")); d = date(y, m, 1); hrs = []
+    while d.month == m and d <= today(): hrs.append(study_on(D, d)); d += timedelta(1)
+    out = [f"🗓 {ym}: {sum(hrs):.1f}h · දවසකට avg {sum(hrs) / max(len(hrs), 1):.1f}h · පාඩම් කළ දවස් {sum(h > 0 for h in hrs)}"]
+    for subj, series in (D.get(MK) or {}).items():
+        v = []
+        for rows in series.values():
+            for r in rows:
+                try: v.append(float(r["final"]))
+                except Exception: pass
+        if v: out.append(f"📘 {SUBJ.get(subj, subj)}: {len(v)} papers, avg {sum(v) / len(v):.1f} (all time)")
+    return "\n".join(out)
+
+async def post_progress(bot, uid, ym=None):
+    from telegram import InputMediaPhoto
+    D = await db_load(uid); st = D.get("_prog") or {}
+    if "t" not in st: st["t"] = (await bot.create_forum_topic(GROUP, "📊 Progress")).message_thread_id
+    cur = ds(today())[:7]; prev = ds(today().replace(day=1) - timedelta(1))[:7]
+    if ym:
+        await bot.send_message(GROUP, month_text(D, ym), message_thread_id=st["t"])
+    else:
+        cap = (month_text(D, cur) + "\n\n" + month_text(D, prev).split("\n")[0])[:1000]
+        week = ds(today() - timedelta((today().weekday() + 1) % 7))
+        if st.get("w") == week:
+            try: await bot.edit_message_media(InputMediaPhoto(weekly_img(D), caption=cap), chat_id=GROUP, message_id=st["id"])
+            except Exception as e: log.warning("progress edit: %s", e)
+        else:
+            st["id"] = (await bot.send_photo(GROUP, weekly_img(D), caption=cap, message_thread_id=st["t"])).message_id; st["w"] = week
+    await _db_put(uid, {"_prog": st})
+
+async def cmd_month(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS or not GROUP: return
+    try:
+        a = ctx.args[0] if ctx.args else None
+        if a: datetime.strptime(a, "%Y-%m")
+        await post_progress(ctx.bot, uid, a); await update.effective_message.reply_text("✅ Progress topic එකට දැම්මා")
+    except Exception as e:
+        log.exception(e); await update.effective_message.reply_text("⚠️ /month හෝ /month 2026-11 විදිහට යවන්න")
+
 async def on_photo(update, ctx):
     uid, D = await ctx_data(update)
     if not uid: return
@@ -937,8 +1060,17 @@ async def cron(request: Request, t: str = "am"):
     bot_app = await get_bot_app()
     for uid in OWNERS:
         D = await db_load(uid)  # daily query also keeps Supabase active
+        if t == "hr":
+            now = datetime.now(ZoneInfo("Asia/Colombo"))
+            if 6 <= now.hour <= 22:
+                q = ["පටන් ගන්න. පැයක් ඉවර වුණාම ඊළඟ එක ලේසියි.", "15h target එකට තව පියවරක්.", "Phone එක පැත්තකින් තියලා එක paper එකක්.", "වැරදුණු ප්‍රශ්නයක් ආයෙ හදන්න.", "වතුර බීලා ආපහු වැඩට."]
+                await bot_app.bot.send_message(uid, "⏰ " + q[now.hour % len(q)])
+            continue
         msg = "🌅 සුබ උදෑසනක්! අද පොඩි පියවරක් හරි ඉස්සරහට." if t == "am" else "🌙 Task photo එක දාලා /day යවන්න.\n\n" + day_text(D)
         await bot_app.bot.send_message(uid, msg, parse_mode="HTML")
+        if t == "pm" and GROUP:
+            try: await post_progress(bot_app.bot, uid)
+            except Exception as e: log.warning("progress: %s", e)
     return {"ok": True}
 
 @app.get("/api/data")
