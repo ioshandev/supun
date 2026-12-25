@@ -512,19 +512,19 @@ $('#exp').onclick=()=>{html2canvas($('#capture'),{backgroundColor:css('--bg'),sc
 $('#modal').onclick=()=>$('#modal').classList.remove('s');
 
 /* ===== MARKS ===== */
-const MK='ghostMarks_V3',TG=95,mc={Physics:'#3b82f6',Chemistry:'#10b981',Pure:'#8b5cf6',Applied:'#f97316'};
+const MK='ghostMarks_V3',TG=95,mc={Physics:'#2563eb',Chemistry:'#0ea5e9',Pure:'#4f46e5',Applied:'#22b8cf'},_old={Applied:'#f97316'};
 let mdb=store.get(MK,{Physics:{'DU Paper':[],'SR Paper':[],'Past Papers':[]},Chemistry:{'CD Paper':[],'Past Papers':[]},Pure:{'RD Paper':[],'Aja Paper':[],'Past Papers':[]},Applied:{'Aja Paper':[],'RD Paper':[],'Past Papers':[]}}),sub='Physics',armed=false;
 $('#mtabs').innerHTML=[['Physics','Physics'],['Chemistry','Chemistry'],['Pure','Pure Math'],['Applied','Applied']].map(([k,n])=>`<button class="tab" data-s="${k}" style="--c:${mc[k]}">${n}</button>`).join('');
 $('#mtabs').onclick=e=>{const b=e.target.closest('.tab');if(b)setSub(b.dataset.s)};
 function setSub(s){sub=s;document.querySelectorAll('#mtabs .tab').forEach(b=>b.classList.toggle('on',b.dataset.s===s));
- $('#paperSeries').innerHTML=Object.keys(mdb[s]).map(x=>`<option>${x}</option>`).join('');
+ $('#paperSeries').innerHTML=Object.keys(mdb[s]).sort((a,b)=>(b==='Past Papers')-(a==='Past Papers')).map(x=>`<option>${x}</option>`).join('');
  const sci=s==='Physics'||s==='Chemistry',o=$('#chartView').options;[1,2,3].forEach(i=>o[i].disabled=!sci);[4,5].forEach(i=>o[i].disabled=sci);$('#chartView').value='final';
  $('#sciIn').style.display=sci?'grid':'none';$('#mathIn').style.display=sci?'none':'grid';mRefresh()}
 ['paperSeries','chartView'].forEach(i=>$('#'+i).onchange=mRefresh);
-function mRefresh(){const se=$('#paperSeries').value,mode=$('#chartView').value,data=(mdb[sub]&&mdb[sub][se])||[],col=mc[sub];
+function mRefresh(){const se=$('#paperSeries').value,mode=$('#chartView').value,data=((mdb[sub]&&mdb[sub][se])||[]).filter(d=>!isNaN(parseFloat(d[mode]))),col=mc[sub];
  const lab={final:'Final PB',mcq:'MCQ PB',seq:'SEQ PB',essay:'Essay PB',partA:'Part A PB',partB:'Part B PB'};$('#bestLabel').textContent=lab[mode];
  const gap=$('#targetGap');
- if(data.length){const sc2=data.map(d=>parseFloat(d[mode])||0),lf=parseFloat(data[data.length-1].final)||0,g=TG-lf,tp=lf/TG*100;
+ if(data.length){const sc2=data.map(d=>parseFloat(d[mode])||0),lf=parseFloat(data[data.length-1][mode])||0,g=TG-lf,tp=lf/TG*100;
   $('#personalBest').textContent=Math.max(...sc2);$('#targetPercent').textContent=tp.toFixed(1)+'%';bar('#targetBar',tp);
   gap.textContent=(g>0?'-':'+')+Math.abs(g).toFixed(1);gap.style.color=g<=0?css('--green'):css('--red');
   $('#avgMark').textContent=(sc2.reduce((a,b)=>a+b,0)/sc2.length).toFixed(1)+(mode==='final'?'%':'')}
@@ -533,8 +533,9 @@ function mRefresh(){const se=$('#paperSeries').value,mode=$('#chartView').value,
  updateHero()}
 const mSave=()=>store.set(MK,mdb);
 function clr(){$('#paperName').value='';document.querySelectorAll('#marks input[type=number]').forEach(i=>i.value='');$('#attemptRound').value=1}
-$('#mUp').onclick=()=>{const se=$('#paperSeries').value,name=$('#paperName').value||'Paper',f=$('#markFinal').value,r=$('#attemptRound').value;if(!f)return toast('Enter the final mark first');
- const rec={name,round:r,final:parseFloat(f),mcq:$('#markMCQ').value,seq:$('#markSEQ').value,essay:$('#markEssay').value,partA:$('#markPartA').value,partB:$('#markPartB').value},a=mdb[sub][se],i=a.findIndex(x=>x.name===name&&x.round===r);
+$('#mUp').onclick=()=>{const se=$('#paperSeries').value,name=$('#paperName').value||'Paper',f=$('#markFinal').value,r=$('#attemptRound').value;if(![f,...['#markMCQ','#markSEQ','#markEssay','#markPartA','#markPartB'].map(i=>$(i).value)].some(Boolean))return toast('Enter at least one mark');
+
+ const rec={name,round:r,final:f?parseFloat(f):'',mcq:$('#markMCQ').value,seq:$('#markSEQ').value,essay:$('#markEssay').value,partA:$('#markPartA').value,partB:$('#markPartB').value},a=mdb[sub][se],i=a.findIndex(x=>x.name===name&&x.round===r);
  i>-1?a[i]=rec:a.push(rec);a.sort((x,y)=>x.round-y.round);mSave();clr();mRefresh();toast('Mark saved')};
 $('#mDel').onclick=()=>{const se=$('#paperSeries').value,n=$('#paperName').value,r=$('#attemptRound').value;if(!n)return toast('Enter the paper name to delete');
  const a=mdb[sub][se],b=a.filter(x=>!(x.name===n&&x.round===r));if(b.length<a.length){mdb[sub][se]=b;mSave();clr();mRefresh();toast('Entry deleted')}else toast('No matching record found')};
@@ -797,7 +798,7 @@ document.addEventListener('click',e=>{const i=e.target.closest('[data-hn]');if(!
 function dcDraw(){const c=document.getElementById('dcCard');if(!c||typeof dayPct!=='function')return;const now=new Date(),T=dk(now),th=.7;
  let st=0,d=new Date(now);if(dayPct(dk(d))<th)d.setDate(d.getDate()-1);while(st<400&&dayPct(dk(d))>=th){st++;d.setDate(d.getDate()-1)}
  const best=Math.max(store.get('bestStreak',0),st);if(best>store.get('bestStreak',0))store.set('bestStreak',best);
- const k=now.getFullYear()+'-'+now.getMonth(),h=dayTot(k,now.getDate(),'Overall')||0,g=+store.get('goalH',6)||6,pc=Math.min(100,Math.round(h/g*100)),pl=store.get('pledge','')===T,hp=Math.round(dayPct(T)*100);
+ const k=now.getFullYear()+'-'+now.getMonth(),h=dayTot(k,now.getDate(),'Overall')||0,g=+store.get('goalH',15)||15,pc=Math.min(100,Math.round(h/g*100)),pl=store.get('pledge','')===T,hp=Math.round(dayPct(T)*100);
  if(document.activeElement&&document.activeElement.id==='dcGoal')return;
  c.innerHTML=`<div class="dcr"><div class="dcs"><b>🔥 ${st}</b><small>day streak<br>best ${best}</small></div><div style="flex:1;min-width:150px"><div class="row2"><span class="lbl" style="margin:0">Study today</span><b>${h.toFixed(1)} / <input type="number" id="dcGoal" value="${g}" min="1" max="16" step=".5" style="width:58px;padding:2px 6px"> h</b></div><div class="bar"><i style="width:${pc}%"></i></div><div class="row2" style="margin-top:8px"><span class="lbl" style="margin:0">Habits today</span><b>${hp}%</b></div><div class="bar"><i style="width:${hp}%"></i></div></div></div><p class="lbl" style="margin:10px 0 6px">${hp>=70?'Streak is safe today 💪':'Finish at least 70% of habits to keep the streak.'}</p><button class="${pl?'ghost':'btn'} sm" id="dcPl" ${pl?'disabled':''}>${pl?'✅ Pledged for today':'✍️ I pledge: no excuses today'}</button>`}
 document.addEventListener('change',e=>{if(e.target.id==='dcGoal'){store.set('goalH',e.target.value);dcDraw()}});
@@ -993,7 +994,7 @@ $$('so').onclick=()=>{set.hidden=true;$$('abS')?.click()};
 document.addEventListener('click',e=>{if(e.target.closest('#sb')){set.hidden=!set.hidden;more.hidden=true;if(!set.hidden)check()}else if(e.target.closest('#mb,[data-go]'))set.hidden=true});
 function draw(){const now=new Date(),key=n=>{const d=new Date(now);d.setDate(d.getDate()-(now.getDay()+6)%7+n);return d},T=dk(now),log=store.get('hlog',{}),done=log[T]||[],days=[0,1,2,3,4,5,6].map(key),
  pct=d=>habits.length?Math.round(habits.filter(h=>(log[dk(d)]||[]).includes(h.id)).length/habits.length*100):0;
- home.innerHTML=`<div class="hd"><b>Hello,<br>${esc(store.get('name2','OSHAN dev'))}</b><img src="mascot.webp" alt=""></div>
+ home.innerHTML=`<div class="hd"><b>Hello, <br>${esc(store.get('name2','OSHAN dev'))}</b><img src="mascot.webp" alt=""></div>
 <div class="cls"><div>A/L comeback<b>දවස් ${Math.max(0,Math.ceil((new Date(store.get('exam','2027-08-02'))-now)/864e5))}</b>අද ${pct(now)}% ඉවරයි</div><img src="mascot.webp" alt=""></div>
 <div class="dys">${days.map(d=>`<span class="${dk(d)==T?'on':''}">${d.getDate()}<br>${d.toDateString().slice(0,3)}</span>`).join('')}</div>
 <div><h3>Analytics</h3><br><div class="an">${days.map(d=>`<span><i><u style="height:${pct(d)}%"></u></i>${d.toDateString()[0]}<br>${pct(d)}%</span>`).join('')}</div></div>
@@ -1008,8 +1009,8 @@ if(!localStorage.getItem('__wel')){const w=el('div','wel','<img src="mascot.webp
 <script>(()=>{const c=document.createElement('div');c.id='cal';document.getElementById('hero').append(c);let off=0,sel='';
 function draw(){const n=new Date(),m=new Date(n.getFullYear(),n.getMonth()+off,1),len=new Date(m.getFullYear(),m.getMonth()+1,0).getDate(),log=store.get('hlog',{});
 let g='<span></span>'.repeat(m.getDay());for(let d=1;d<=len;d++){const k=dk(new Date(m.getFullYear(),m.getMonth(),d));g+=`<button data-d="${k}" class="${(log[k]||[]).length?'p':''}">${d}</button>`}
-c.innerHTML=`<header><button data-m="-1">‹</button><b>${m.toLocaleString('en',{month:'long',year:'numeric'})}</b><button data-m="1">›</button></header><div class="g">${g}</div>`+(sel?`<p><b>${sel}</b></p>`+habits.map(x=>`<p>${(log[sel]||[]).includes(x.id)?'✅':'⬜'} ${esc(x.t)}</p>`).join(''):'')}
-c.onclick=e=>{const a=e.target.closest('[data-m]'),b=e.target.closest('[data-d]');if(a){off+=+a.dataset.m;sel=''}if(b)sel=b.dataset.d;if(a||b){e.stopPropagation();draw()}};draw();addEventListener('focus',draw);
+c.innerHTML=`<header><button data-m="-1">‹</button><b>${m.toLocaleString('en',{month:'long',year:'numeric'})}</b><button data-m="1">›</button></header><div class="g">${g}</div>`+(sel?`<p><b>${sel}</b></p>`+habits.map(x=>`<button class="hb" data-h="${esc(x.id)}">${(log[sel]||[]).includes(x.id)?'✅':'⬜'} ${esc(x.t)}</button>`).join(''):'')}
+c.onclick=e=>{const a=e.target.closest('[data-m]'),b=e.target.closest('[data-d]');if(a){off+=+a.dataset.m;sel=''}if(b)sel=b.dataset.d;const q=e.target.closest('[data-h]');if(q)tog(sel,q.dataset.h);if(a||b||q){e.stopPropagation();draw()}};draw();addEventListener('focus',draw);
 const dock=document.getElementById('dock'),mb=document.getElementById('mb'),f=dock.querySelector('[data-go=focus]'),more=document.getElementById('more'),p=more.querySelector('[data-go=papers]');
 if(p){p.textContent='📝 Papers';dock.insertBefore(p,mb)}if(f){f.textContent='⏱️ Focus';more.prepend(f)}
 const sy=document.createElement('button');sy.textContent='🔄 Sync';sy.onclick=e=>{e.stopPropagation();more.hidden=true;document.getElementById('sb').click()};more.append(sy)})();</script>
@@ -1037,5 +1038,69 @@ $i('so').remove();
 $i('abS').addEventListener('click',()=>setTimeout(()=>{set.hidden=true;$i('sb').click()},80));
 const g=$i('pStart')?.parentElement.parentElement;g&&g.classList.add('pg');
 $i('study').addEventListener('click',e=>{const b=e.target.closest('button'),t=$i('typeSelect');if(!b||!t)return;const x=b.textContent;if(/class/i.test(x))t.value='Classes';else if(/self/i.test(x))t.value='SelfStudy'})})();</script>
+<style>#hero>#his{display:block!important}#his{background:var(--card);border-radius:28px;padding:16px;margin-top:16px}#his .sc{display:flex;gap:8px;overflow-x:auto;padding:10px 0}#his .sc span{flex:0 0 54px;text-align:center;font-size:.7rem}#his i{display:flex;align-items:flex-end;height:110px;background:var(--inp);border-radius:20px;overflow:hidden;margin-bottom:4px}#his u{width:100%;background:#2563eb}</style>
+<script>(()=>{const $i=i=>document.getElementById(i);
+if(!localStorage.getItem('__g15')){localStorage.setItem('__g15',1);store.set('goalH',15)}
+const file=document.createElement('input');file.type='file';file.accept='image/*';file.hidden=true;document.body.append(file);
+file.onchange=()=>{const f=file.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=256;const s=Math.min(im.width,im.height);c.getContext('2d').drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,256,256);store.set('avatar',c.toDataURL('image/jpeg',.8));pf();file.value=''};im.src=r.result};r.readAsDataURL(f)};
+function pf(){const v=store.get('avatar','');if(v)document.querySelectorAll('#home img,#wel img').forEach(m=>{if(m.getAttribute('src')!==v){m.src=v;m.style.cssText='border-radius:50%;object-fit:cover;aspect-ratio:1'}})}
+$i('home').addEventListener('click',e=>{if(e.target.tagName=='IMG')file.click()});new MutationObserver(pf).observe($i('home'),{childList:true});pf();
+const box=$i('gKey').parentElement,add=(t,f)=>{const b=document.createElement('button');b.type='button';b.className='sx';b.textContent=t;b.onclick=f;box.append(b)};
+box.querySelectorAll('.sx').forEach(b=>{if(b.textContent.includes('Profile'))b.remove()});
+add('🖼 Profile photo වෙනස් කරන්න',()=>file.click());
+add('✏️ Dashboard නම වෙනස් කරන්න',()=>{const n=(prompt('නම',store.get('name2',''))||'').trim();if(n){store.set('name2',n);setTimeout(()=>location.reload(),1500)}});
+const his=document.createElement('div');his.id='his';$i('hero').append(his);
+function draw(){const d=store.get(SK,{}),hrs=x=>{const day=(d[x.getFullYear()+'-'+x.getMonth()]||{})[x.getDate()]||{};return ['SelfStudy','Classes'].reduce((a,t)=>a+Object.values(day[t]||{}).reduce((p,q)=>p+(+q||0),0),0)},
+sum=(a,b)=>{const o={};for(const x=new Date(a);x<=b;x.setDate(x.getDate()+1)){const day=(d[x.getFullYear()+'-'+x.getMonth()]||{})[x.getDate()]||{};for(const t of ['SelfStudy','Classes'])for(const[k,v]of Object.entries(day[t]||{}))o[k]=(o[k]||0)+(+v||0)}return o},tot=o=>Object.values(o).reduce((p,q)=>p+q,0),
+pal=['#1e3a8a','#60a5fa','#818cf8','#06b6d4','#a5b4fc'],seen=[],clr=k=>mc[k]||pal[(seen.includes(k)?seen.indexOf(k):seen.push(k)-1)%5],n=new Date(),
+bars=list=>{const m=Math.max(1,...list.map(l=>tot(l[1]))),all={};list.forEach(l=>Object.entries(l[1]).forEach(([k,v])=>all[k]=(all[k]||0)+v));
+return '<div class="sc">'+list.map(([l,o])=>`<span><i style="flex-direction:column;justify-content:flex-end">${Object.entries(o).map(([k,v])=>`<u style="height:${v/m*100}%;background:${clr(k)};border-radius:0"></u>`).join('')}</i>${l}<br><b>${tot(o).toFixed(0)}h</b></span>`).join('')+'</div>'+Object.entries(all).map(([k,v])=>`<small style="color:${clr(k)};margin-right:10px">● ${esc(k)} ${v.toFixed(0)}h</small>`).join('')};
+const wk=[...Array(26)].map((_,i)=>{const a=new Date(n.getFullYear(),n.getMonth(),n.getDate()-n.getDay()-7*i),b=new Date(a);b.setDate(a.getDate()+6);return [a.getDate()+'/'+(a.getMonth()+1),sum(a,b)]}),
+mo=[...Array(12)].map((_,i)=>{const a=new Date(n.getFullYear(),n.getMonth()-i,1);return [a.toLocaleString('en',{month:'short'}),sum(a,new Date(a.getFullYear(),a.getMonth()+1,0))]});
+his.innerHTML='<h3>සති progress ← scroll</h3>'+bars(wk)+'<h3>මාස progress</h3>'+bars(mo)}
+draw();addEventListener('focus',draw)})();</script>
+<style>#prg{border-radius:28px;padding:20px;margin-top:16px;background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff}#prg b{font-size:2rem;display:block}#prg i{display:block;height:10px;border-radius:9px;background:#fff3;margin:6px 0 12px;overflow:hidden}#prg u{display:block;height:100%;background:#fff;animation:gr 1.4s ease-out}@keyframes gr{from{width:0}}</style>
+<script>(()=>{const $i=i=>document.getElementById(i),home=$i('home'),pr=document.createElement('div');pr.id='prg';$i('hero').insertBefore(pr,$i('cal'));
+const st=document.createElement('style');st.textContent='#hero>#prg{display:block!important}';document.head.append(st);
+function draw(){let hrs=0;for(const m of Object.values(sdb||{}))for(const d of Object.values(m))for(const t of Object.values(d))for(const v of Object.values(t))hrs+=+v||0;
+const rows=Object.entries(store.get(MK,{})).map(([s,p])=>{const v=Object.values(p).flat().map(r=>parseFloat(r.final)).filter(n=>n>=0);return[s,v.length?v.reduce((a,b)=>a+b)/v.length:0]});
+pr.innerHTML=`ඔයා දැනට පාඩම් කරලා<b>${hrs.toFixed(1)} h</b>`+rows.map(([s,a])=>`${s} · avg ${a.toFixed(1)}<i><u style="width:${Math.min(a,100)}%"></u></i>`).join('')}
+draw();document.querySelector('#dock [data-go=hero]').addEventListener('click',draw);
+home.addEventListener('click',e=>{if(e.target.closest('.hd img'))[...document.querySelectorAll('body>input[type=file][hidden]')].pop()?.click()});
+const box=$i('gKey').parentElement,btn=(t,f)=>{const b=document.createElement('button');b.type='button';b.className='sx';b.textContent=t;b.onclick=f;return b};
+box.append(btn('✏️ Dashboard නම වෙනස් කරන්න',()=>{const n=prompt('නම',store.get('name2',''));if(n){store.set('name2',n);setTimeout(()=>location.reload(),1500)}}));
+$i('pm')?.append(btn('➕ MCQ / SEQ / Essay marks (එකක් හෝ කිහිපයක්)',()=>{const d=store.get(MK,null);if(!d)return alert('මුලින් marks එකක් app එකෙන් save කරන්න');
+const pick=(o,q)=>{const k=Object.keys(o);return k[prompt(q+'\n'+k.map((x,i)=>i+1+'. '+x).join('\n'))-1]},s=pick(d,'Subject');if(!s)return;const p=pick(d[s],'Paper');if(!p)return;
+const r={date:dk(new Date())},got=[];if(p=='Past Papers')r.year=prompt('Paper year','2026');
+for(const k of(/Pure|Applied/.test(s)?['partA','partB']:['mcq','seq','essay'])){const v=parseFloat(prompt(k.toUpperCase()+' marks (100න්). නැත්නම් හිස්ව තියන්න'));if(v>=0&&v<=100){r[k]=v;got.push(v)}}
+const f=parseFloat(prompt('Final mark (හිස් නම් දාපු ඒවායේ average එක)'));r.final=f>=0&&f<=100?f:got.length?Math.round(got.reduce((a,b)=>a+b)/got.length):null;
+if(r.final===null)return;d[s][p].push(r);store.set(MK,d);setTimeout(()=>location.reload(),1500)}))})();</script>
+<style>#home{display:flex!important;flex-direction:column}#home>div:has(>.an){order:9}#prg{margin:0!important}
+.sr{display:flex!important;flex-wrap:wrap;align-items:center;gap:8px}.sr>span:first-child{flex:1}.sr .rds{order:3;width:100%;display:grid!important;grid-template-columns:repeat(10,1fr);gap:3px}.sr .rds>*{min-width:0!important;width:100%!important;padding:6px 0!important;margin:0}.sr>.del{padding:4px 10px!important;min-width:0}
+.stc{background:var(--card);border-radius:28px;padding:18px}.stc .bs{display:flex;align-items:flex-end;gap:8px;height:170px;margin-top:12px}.stc .bs>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;font-size:.7rem;cursor:pointer}.stc .st1{width:100%;display:flex;flex-direction:column-reverse;border-radius:10px;overflow:hidden}
+#ms{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}#ms button{border:0;border-radius:20px!important;background:var(--card);color:var(--text);padding:14px;text-align:left;border-left:6px solid var(--c)}#ms b{display:block;font-size:1.5rem}</style>
+<script>(()=>{const $i=i=>document.getElementById(i),home=$i('home'),C=['#1e3a8a','#60a5fa','#818cf8','#06b6d4','#a5b4fc','#0369a1'],col={};
+const colour=k=>col[k]||(col[k]=mc[k]||C[Object.keys(col).length%C.length]);
+function day(d){const o={},x=((sdb[d.getFullYear()+'-'+d.getMonth()]||{})[d.getDate()])||{};for(const t of Object.values(x))for(const[k,v]of Object.entries(t))o[k]=(o[k]||0)+(+v||0);return o}
+const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);let sel=null,mo=-1;
+const bar=(label,o,max,i)=>`<div data-b="${i}"><span>${sum(o).toFixed(1)}</span><span class="st1" style="height:${sum(o)/max*130}px">${Object.entries(o).map(([k,v])=>`<span style="height:${v/max*130}px;background:${colour(k)}"></span>`).join('')}</span>${label}</div>`;
+const box=document.createElement('div');box.id='shx';
+function draw(){const n=new Date(),wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(n);d.setDate(d.getDate()-(n.getDay()+6)%7+i);return d}),w=wk.map(day),wm=Math.max(8,...w.map(sum));
+const m=new Date(n.getFullYear(),n.getMonth()+mo,1),len=new Date(m.getFullYear(),m.getMonth()+1,0).getDate(),md=Array.from({length:len},(_,i)=>day(new Date(m.getFullYear(),m.getMonth(),i+1))),mx=Math.max(8,...md.map(sum)),tot={},d=sel&&day(sel);
+md.forEach(o=>Object.entries(o).forEach(([k,v])=>tot[k]=(tot[k]||0)+v));
+const keys=t=>Object.entries(t).map(([k,v])=>`<p style="color:${colour(k)}">● ${esc(k)} — ${+v.toFixed(1)}h</p>`).join('')||'<p>log කරලා නෑ</p>';
+box.innerHTML=`<div class="stc"><h3>📚 මේ සතියේ study hours</h3><div class="bs">${w.map((o,i)=>bar('MTWTFSS'[i],o,wm,i)).join('')}</div>${sel?`<p><b>${sel.toDateString()} · ${sum(d).toFixed(1)}h</b></p>${keys(d)}`:''}</div><br><div class="stc"><div class="mh"><button data-mo="-1">‹</button><b>${m.toLocaleString('en',{month:'long',year:'numeric'})} · ${sum(tot).toFixed(1)}h</b><button data-mo="1">›</button></div><div class="bs sc">${md.map((o,i)=>bar(i+1,o,mx,-1)).join('')}</div>${keys(tot)}</div>`;
+box.wk=wk;const pr=$i('prg'),an=home.querySelector('.cls');if(an&&box.parentElement!==home){an.after(box);if(pr)box.after(pr)}}
+home.addEventListener('click',e=>{const b=e.target.closest('[data-b]'),y=e.target.closest('.dys span');const a=e.target.closest('[data-mo]');if(a)mo=Math.min(0,mo+ +a.dataset.mo);else if(b&&b.dataset.b>=0){const x=box.wk[b.dataset.b];sel=sel&&+sel===+x?null:x}else if(y)sel=box.wk[[...y.parentElement.children].indexOf(y)];else return;draw();if(y)box.scrollIntoView({behavior:'smooth'})});
+new MutationObserver(()=>{if(box.parentElement!==home&&home.querySelector('.cls'))draw()}).observe(home,{childList:true});draw();
+const ms=document.createElement('div');ms.id='ms';$i('marks').prepend(ms);
+function four(){ms.innerHTML=['Physics','Chemistry','Pure','Applied'].map(k=>{const v=((mdb[k]||{})['Past Papers']||[]).map(r=>parseFloat(r.final)).filter(n=>n>=0);return`<button data-k="${k}" style="--c:${mc[k]}">${k} · Past<b>${v.length?v[v.length-1]:'–'}</b>${v.length?'avg '+(v.reduce((a,b)=>a+b)/v.length).toFixed(1):'marks නෑ'}</button>`}).join('')}
+ms.onclick=e=>{const b=e.target.closest('[data-k]');if(b)setSub(b.dataset.k)};four();document.addEventListener('click',()=>setTimeout(four,100));setSub(sub);
+[...($i('pm')?.querySelectorAll('button')||[])].filter(b=>/MCQ/.test(b.textContent)).forEach(b=>b.remove());
+let add=false;for(const p of Object.values(pdb))if(p.papers)for(const y of['2022','2026'])if(!p.papers[y]){p.papers[y]=Array(10).fill(false);add=true}if(add){store.set(PK,pdb);renderPapers()}})();</script>
+<style>#ms{display:none!important}#home>*{order:4}#home>.hd{order:0}#home>.cls{order:1}#home>.dys{order:2}#home>#pl{order:3}#home>div:has(>.an){order:9}
+.pp{display:block!important}.pp .rds{display:grid!important;grid-template-columns:repeat(10,1fr);gap:3px;width:100%}.pp .rds>*{min-width:0!important;width:100%!important;padding:7px 0!important;margin:0}
+#cal .hb{display:block;width:100%;text-align:left;border:0;background:var(--inp);color:var(--text);padding:12px;margin-top:6px}
+.stc .mh{display:flex;justify-content:space-between;align-items:center}.stc .mh button{border:0;background:var(--inp);color:var(--text);padding:8px 16px}.stc .bs.sc{overflow-x:auto;gap:4px}.stc .bs.sc>div{flex:0 0 26px}</style>
 </body>
 </html>

@@ -60,6 +60,11 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("analyse", cmd_analyse))
     bot.add_handler(CommandHandler("month", cmd_month))
     bot.add_handler(CommandHandler("chart", cmd_chart))
+    bot.add_handler(__import__("telegram.ext").ext.CallbackQueryHandler(on_month, pattern="^mm:"), group=-1)
+    bot.add_handler(CommandHandler("months", cmd_months))
+    bot.add_handler(CommandHandler("addpaper", cmd_addpaper))
+    bot.add_handler(CommandHandler("papers", cmd_papers))
+    bot.add_handler(CommandHandler("mark", cmd_mark))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -77,7 +82,7 @@ async def get_bot_app() -> Application:
                 ("report", "📊 Weekly report"), ("level", "🏆 Level & badges"), ("revise", "🔁 Revise mistakes"), ("notes", "📒 Notes"), ("quote", "💬 Motivation"),
                 ("quiz", "🧪 AI quiz"), ("ai", "🤖 Ask AI"), ("settings", "⚙️ Settings"), ("help", "📖 All commands"))])
             if PUBLIC:
-                await BOT_APP.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("📊 Dashboard", WebAppInfo(PUBLIC + "/")))
+                await BOT_APP.bot.set_chat_menu_button(menu_button=__import__("telegram").MenuButtonCommands())
                 await BOT_APP.bot.set_webhook(url=PUBLIC + "/webhook", secret_token=os.environ.get("WEBHOOK_SECRET") or None)
         except Exception as e:
             log.warning("bot init: %s", e)
@@ -317,7 +322,7 @@ def banner(D):
     return _jpg(im), days, vals
 
 def weekly_img(D):
-    W, Hh = 1000, 700; im = _bg(W, Hh); t = today(); goal = float(D.get("goalH", 6)) or 6
+    W, Hh = 1000, 700; im = _bg(W, Hh); t = today(); goal = float(D.get("goalH", 15)) or 15
     days = [t - timedelta(i) for i in range(6, -1, -1)]; vals = [study_on(D, d) for d in days]; mx = max(goal, max(vals), 1) * 1.2
     im = _rr(im, (40, 120, W - 40, Hh - 40), 44, (255, 255, 255, 245)); dr = ImageDraw.Draw(im)
     lg = _logo(64); im.alpha_composite(lg, (44, 30)); dr = ImageDraw.Draw(im)
@@ -366,7 +371,7 @@ def home_caption(D):
            f"🎓 {ex.year} A/L විභාගයට තව,", f"🔥 මාස <b>{d // 30}</b>", f"📚 සති <b>{d // 7}</b>", f"🔴 දින <b>{d}</b>",
            f"⏳ පැය <b>{sec // 3600 % 24}</b>", f"⚡ මිනිත්තු <b>{sec // 60 % 60}</b>", "",
            f"🚀 {bar(pct / 100, 12)} <b>{pct}%</b>", f"📅 අද Date: {t} · {SIN_DAYS[today().weekday()]}", "",
-           f"📖 {bar(study_on(D, today()) / (float(D.get('goalH', 6)) or 6), 8)} {study_on(D, today()):.1f}/{float(D.get('goalH', 6)):g}h · ✅ {round(day_pct(D, t) * 100)}% · 🔥 {streak(D)}"]
+           f"📖 {bar(study_on(D, today()) / (float(D.get('goalH', 15)) or 15), 8)} {study_on(D, today()):.1f}/{float(D.get('goalH', 15)):g}h · ✅ {round(day_pct(D, t) * 100)}% · 🔥 {streak(D)}"]
     op = sorted([x for x in D.get("tasks", []) if not x.get("done")], key=lambda x: x.get("d") or "9")[:3]
     for x in op: out.append(f"{'🎓' if is_exam(x['t']) else '📌'} {esc(x['t'][:30])} · {when(x.get('d'))}")
     out += ["", f"⚡ <i>Powered by {BRAND}</i> 🚀"]
@@ -388,7 +393,7 @@ def p_planner(D, arg=None):
     return txt, M(kb + [[B("➕ Add task / exam", callback_data="ta")], home_btn()])
 
 def p_study(D, arg=None):
-    t = today(); lines = [f"{(t - timedelta(i)).strftime('%m-%d')} {bar(study_on(D, t - timedelta(i)) / (float(D.get('goalH', 6)) or 6), 8)} {study_on(D, t - timedelta(i)):.1f}h" for i in range(6, -1, -1)]
+    t = today(); lines = [f"{(t - timedelta(i)).strftime('%m-%d')} {bar(study_on(D, t - timedelta(i)) / (float(D.get('goalH', 15)) or 15), 8)} {study_on(D, t - timedelta(i)):.1f}h" for i in range(6, -1, -1)]
     txt = (f"📚 <b>Study log</b>\nToday <b>{study_on(D, t):.1f}h</b> · Month <b>{month_hours(D):.1f}h</b>\n\n<code>" + "\n".join(lines) +
            "</code>\n\nTap a subject, then send hours (e.g. <code>1.5</code> or <code>2 class</code>)")
     return txt, M(grid([B(SUBJ[k], callback_data=f"lg:{k}") for k in STUDY], 2) + [home_btn()])
@@ -470,7 +475,7 @@ def p_ai(D, arg=None):
             "📷 ප්‍රශ්නයක photo එකක් එවන්නත් පුළුවන්, step by step විසඳනවා.\n🧪 Quiz එකක් ඕන නම් පහළින් තෝරන්න 👇"), M(kb)
 
 def p_today(D, arg=None):
-    t = today(); k = ds(t); goal = float(D.get("goalH", 6)) or 6; sh = subj_hours(D, t); tot = study_on(D, t)
+    t = today(); k = ds(t); goal = float(D.get("goalH", 15)) or 15; sh = subj_hours(D, t); tot = study_on(D, t)
     hs = habs(D); dn = set(hlog(D).get(k, [])); miss = [h for h in hs if h[0] not in dn]; fl = (D.get("focus") or {}).get(k, {"n": 0, "m": 0})
     txt = f"📋 <b>අද</b> · {k} · {SIN_DAYS[t.weekday()]}\n\n📖 {bar(tot / goal)} <b>{tot:.1f}/{goal:g}h</b>\n"
     txt += ("  " + " · ".join(f"{SUBJ[s]} {h:.1f}h" for s, h in sh.items() if h) + "\n") if sh else ""
@@ -482,7 +487,7 @@ def p_today(D, arg=None):
     return txt, M([[B("✅ Habits", callback_data="go:habits"), B("📚 Log study", callback_data="go:study"), B("⏱️ Focus", callback_data="go:focus")], home_btn()])
 
 def report_text(D):
-    t = today(); days = [t - timedelta(i) for i in range(6, -1, -1)]; vals = [study_on(D, d) for d in days]; goal = float(D.get("goalH", 6)) or 6
+    t = today(); days = [t - timedelta(i) for i in range(6, -1, -1)]; vals = [study_on(D, d) for d in days]; goal = float(D.get("goalH", 15)) or 15
     sub = {}
     for d in days:
         for k_, h in subj_hours(D, d).items(): sub[k_] = sub.get(k_, 0) + h
@@ -505,7 +510,7 @@ def p_stats(D, arg=None):
     return txt, M([home_btn()])
 
 def p_settings(D, arg=None):
-    m = D.get("_meta") or {}; g = float(D.get("goalH", 6)) or 6; n = m.get("notif", True); am = m.get("am", "05:30"); pm = m.get("pm", "21:30")
+    m = D.get("_meta") or {}; g = float(D.get("goalH", 15)) or 15; n = m.get("notif", True); am = m.get("am", "05:30"); pm = m.get("pm", "21:30")
     txt = (f"⚙️ <b>Settings</b>\n\n🔔 Notifications: <b>{'ON' if n else 'OFF'}</b>\n🌅 Morning: <b>{am}</b>\n🌙 Night: <b>{pm}</b>\n🎯 Daily goal: <b>{g:g}h</b>\n"
            f"🎓 Exam: <b>{D.get('exam', '2027-08-02')}</b>  <i>(/exam 2027-08-02)</i>")
     kb = [[B("🔔 Notifications: " + ("ON ✅" if n else "OFF 🔕"), callback_data="cs:n")],
@@ -710,7 +715,7 @@ async def llm(system, msgs, image=None, max_tokens=1200):
 def ai_ctx(D):
     if not D: return ""
     return (f" Student context: {max(0, (exam_dt(D) - now()).days)} days left to A/L, studied {study_on(D, today()):.1f}h today "
-            f"(goal {float(D.get('goalH', 6)):g}h), habit streak {streak(D)} days.")
+            f"(goal {float(D.get('goalH', 15)):g}h), habit streak {streak(D)} days.")
 async def ai_chat(ctx, chat, text, D=None, image=None, msg=None):
     async def out(t):
         for i in range(0, len(t), 4000):
@@ -794,18 +799,30 @@ def weekly_img(D):
     _txt(dr, (500, 1020), "Keep Going!" if vals[t.weekday() - 6] < 15 else "Target reached!", 30, pur)
     b = io.BytesIO(); im.convert("RGB").save(b, "JPEG", quality=92); b.seek(0); b.name = "week.jpg"; return b
 
+def chart_card(title, sub, labels, vals, top, goal=None):
+    W, H = 1024, 800; ink = (20, 12, 60); pur = (90, 30, 220)
+    im = _bg_light(W, H).convert("RGBA")
+    im = _rr(im, (30, 25, 994, 185), 40, (38, 20, 105, 255)); im = _rr(im, (30, 205, 994, 775), 40, (255, 255, 255, 248))
+    dr = ImageDraw.Draw(im)
+    _txt(dr, (70, 80), title, 38, (255, 255, 255), anchor="lm"); _txt(dr, (70, 140), sub, 26, (200, 190, 255), anchor="lm")
+    y = lambda v: 700 - max(0, min(v, top)) / top * 430
+    for k in range(5):
+        v = top * k / 4; dr.line([(110, y(v)), (960, y(v))], fill=(228, 224, 248), width=2)
+        _txt(dr, (95, y(v)), f"{v:g}", 20, ink, anchor="rm")
+    if goal: dr.line([(110, y(goal)), (960, y(goal))], fill=(236, 72, 153), width=4)
+    step = 850 / max(len(vals), 1); w = min(step * .32, 34); small = len(vals) > 16
+    for n, (lab, v) in enumerate(zip(labels, vals)):
+        x = 110 + step * (n + .5)
+        if v:
+            dr.rounded_rectangle((x - w, y(v), x + w, 700), radius=min(w, 14), fill=pur if n < len(vals) - 1 else (236, 72, 153))
+            if not small: _txt(dr, (x, y(v) - 20), f"{v:g}", 24, ink)
+        _txt(dr, (x, 735), lab, 14 if small else 20, ink)
+    b = io.BytesIO(); im.convert("RGB").save(b, "JPEG", quality=93); b.seek(0); b.name = "chart.jpg"; return b
+
 def marks_img(title, vals):
-    im = Image.new("RGB", (1000, 700), (246, 246, 253)); dr = ImageDraw.Draw(im); pur = (79, 20, 230); ink = (20, 12, 60)
-    _txt(dr, (60, 60), title, 38, ink, anchor="lm")
-    _txt(dr, (60, 115), f"Latest {vals[-1]:g} · Best {max(vals):g} · Avg {sum(vals) / len(vals):.1f} · {len(vals)} papers", 26, pur, anchor="lm")
-    y = lambda v: 620 - max(0, min(v, 100)) / 100 * 440
-    for v in (0, 25, 50, 75, 100):
-        dr.line([(100, y(v)), (950, y(v))], fill=(220, 218, 240), width=2); _txt(dr, (85, y(v)), str(v), 22, ink, anchor="rm")
-    last = vals[-15:]; step = 850 / len(last)
-    for i, v in enumerate(last):
-        x = 100 + step * (i + .5); dr.rectangle((x - min(step * .3, 30), y(v), x + min(step * .3, 30), 620), fill=pur)
-        _txt(dr, (x, y(v) - 18), f"{v:g}", 22, ink); _txt(dr, (x, 648), str(len(vals) - len(last) + i + 1), 20, ink)
-    b = io.BytesIO(); im.save(b, "JPEG", quality=92); b.seek(0); b.name = "marks.jpg"; return b
+    last = vals[-12:]; first = len(vals) - len(last) + 1
+    return chart_card(title, f"Latest {vals[-1]:g}  ·  Best {max(vals):g}  ·  Average {sum(vals) / len(vals):.1f}",
+                      [f"#{first + n}" for n in range(len(last))], last, 100)
 
 MARKS_GROUP = int(os.environ.get("MARKS_GROUP_ID", "0") or 0) or GROUP
 
@@ -815,25 +832,42 @@ async def sync_marks(bot, uid):
     for subj, series in (D.get(MK) or {}).items():
         for paper, rows in series.items():
             past = paper == "Past Papers"
-            for part in (("final", "mcq", "seq", "essay") if past else ("final",)):
+            for part in ("final", "mcq", "seq", "essay", "partA", "partB"):
                 vals = []
                 for r in rows:
                     try: vals.append(float(r[part]))
                     except Exception: pass
                 if not vals: continue
                 name = f"{'Maths' if subj in ('Pure', 'Applied') else SUBJ.get(subj, subj)} {'Past Papers' if past else 'Class Papers'}"
-                label = f"{SUBJ.get(subj, subj)} · {paper}" + (f" · {part.upper()}" if past else "")
+                label = f"{SUBJ.get(subj, subj)} · {paper}" + (f" · {part.upper()}" if part != "final" else "")
                 old = st["m"].get(label)
-                if old and old[1] == vals: continue
+                if old and old[1] == ["v2"] + vals: continue
                 if name not in st["t"]:
                     st["t"][name] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + name)).message_thread_id
+                mid = None
                 if old:
-                    await bot.edit_message_media(InputMediaPhoto(marks_img(label, vals), caption=label), chat_id=MARKS_GROUP, message_id=old[0])
-                    mid = old[0]
-                else:
-                    mid = (await bot.send_photo(MARKS_GROUP, marks_img(label, vals), caption=label, message_thread_id=st["t"][name])).message_id
-                st["m"][label] = [mid, vals]
+                    try:
+                        await bot.edit_message_media(InputMediaPhoto(marks_img(label, vals), caption=marks_cap(label, vals)), chat_id=MARKS_GROUP, message_id=old[0]); mid = old[0]
+                    except Exception as e: log.warning("marks edit: %s", e)
+                if not mid:
+                    mid = (await bot.send_photo(MARKS_GROUP, marks_img(label, vals), caption=marks_cap(label, vals), message_thread_id=st["t"][name])).message_id
+                st["m"][label] = [mid, ["v2"] + vals]
                 await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
+
+async def sync_summaries(bot, uid):
+    D = await db_load(uid); st = D.get(f"_ana{MARKS_GROUP}") or {}
+    groups = {}
+    for subj, series in (D.get(MK) or {}).items():
+        base = "Maths" if subj in ("Pure", "Applied") else SUBJ.get(subj, subj)
+        for paper, rows in series.items():
+            if not nums(rows, "final"): continue
+            kind = "Past Papers" if paper == "Past Papers" else "Class Papers"
+            label = f"{subj} {paper}" if base == "Maths" else paper
+            groups.setdefault(f"{base} {kind}", []).append((label, rows))
+    for name, papers in groups.items():
+        if name in st.get("t", {}):
+            await upsert_text(bot, st.setdefault("s", {}), name, MARKS_GROUP, st["t"][name], summary_text(name, papers))
+            await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
 
 _db_put = db_put
 async def db_put(uid, patch):
@@ -842,7 +876,8 @@ async def db_put(uid, patch):
         try: await post_progress((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("progress: %s", e)
     if MARKS_GROUP and uid in OWNERS and MK in patch:
-        try: await sync_marks((await get_bot_app()).bot, uid)
+        try:
+            b = (await get_bot_app()).bot; await sync_marks(b, uid); await sync_summaries(b, uid)
         except Exception as e: log.warning("marks analysis: %s", e)
     return res
 
@@ -857,7 +892,7 @@ async def cmd_analyse(update, ctx):
                 if n not in st["t"]:
                     st["t"][n] = (await ctx.bot.create_forum_topic(MARKS_GROUP, "📈 " + n)).message_thread_id
                     await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
-        await sync_marks(ctx.bot, uid); await update.effective_message.reply_text("✅ Marks analysis update වුණා")
+        await sync_marks(ctx.bot, uid); await sync_summaries(ctx.bot, uid); await update.effective_message.reply_text("✅ Marks analysis update වුණා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
 
@@ -900,19 +935,53 @@ def weekly_img(D):  # plots onto the OmegaVX template
 
 def month_img(D, ym):
     y_, m = map(int, ym.split("-")); d = date(y_, m, 1); vals = []
-    while d.month == m: vals.append(study_on(D, d) if d <= today() else 0); d += timedelta(1)
-    im = Image.new("RGB", (1024, 700), (240, 238, 255)); dr = ImageDraw.Draw(im); pur = (90, 30, 220); ink = (20, 12, 60)
-    _txt(dr, (50, 55), f"OmegaVX · Monthly Progress {ym}", 36, ink, anchor="lm")
-    _txt(dr, (50, 105), f"Total {sum(vals):.1f}h · Daily target 15h", 26, pur, anchor="lm")
-    y = lambda h: 620 - min(h, 24) / 24 * 460
-    for h in (0, 6, 12, 15, 18, 24):
-        dr.line([(80, y(h)), (990, y(h))], fill=pur if h == 15 else (215, 210, 245), width=3 if h == 15 else 1)
-        _txt(dr, (68, y(h)), f"{h}h", 20, ink, anchor="rm")
-    for n, v in enumerate(vals):
-        x = 92 + n * 29
-        if v: dr.rectangle((x, y(v), x + 20, 620), fill=pur)
-        _txt(dr, (x + 10, 648), str(n + 1), 16, ink)
-    b = io.BytesIO(); im.save(b, "JPEG", quality=92); b.seek(0); b.name = "month.jpg"; return b
+    while d.month == m: vals.append(round(study_on(D, d), 1) if d <= today() else 0); d += timedelta(1)
+    return chart_card(f"OmegaVX · Monthly {ym}", f"Total {sum(vals):.1f}h  ·  Daily target 15h",
+                      [str(n + 1) for n in range(len(vals))], vals, 24, goal=15)
+
+async def upsert_text(bot, st, key, chat, thread, text):
+    old = st.get(key)
+    if old:
+        if old[1] == text: return
+        try:
+            await bot.edit_message_text(text, chat_id=chat, message_id=old[0]); st[key] = [old[0], text]; return
+        except Exception as e: log.warning("summary edit: %s", e)
+    mid = (await bot.send_message(chat, text, message_thread_id=thread)).message_id
+    st[key] = [mid, text]
+    try: await bot.pin_chat_message(chat, mid, disable_notification=True)
+    except Exception as e: log.warning("pin: %s", e)
+
+def nums(rows, part):
+    out = []
+    for r in rows:
+        try: out.append(float(r[part]))
+        except Exception: pass
+    return out
+
+def summary_text(title, papers):
+    lines, every, parts = [f"📌 {title} · Summary", "━━━━━━━━━━━━"], [], {}
+    for paper, rows in papers:
+        v = nums(rows, "final")
+        for p in ("mcq", "seq", "essay", "partA", "partB"): parts.setdefault(p, []).extend(nums(rows, p))
+        if not v: continue
+        every += v; d = v[-1] - v[-2] if len(v) > 1 else 0
+        lines.append(f"📝 {paper}: {v[-1]:g} {'📈' if d > 0 else '📉' if d < 0 else '➖'} · avg {sum(v) / len(v):.1f} · best {max(v):g} · {len(v)}")
+    avg = {p: sum(x) / len(x) for p, x in parts.items() if x}
+    if every: lines += ["", f"📊 මුළු average: {sum(every) / len(every):.1f}", f"🏆 හොඳම: {max(every):g}", f"🎯 95 ට තව: {max(0, 95 - sum(every) / len(every)):.1f}"]
+    if avg: lines.append(f"⚠️ වැඩිපුර බලන්න ඕන: {min(avg, key=avg.get).upper()} ({min(avg.values()):.1f})")
+    return "\n".join(lines)
+
+def records_text(D):
+    days = [(today() - timedelta(n), study_on(D, today() - timedelta(n))) for n in range(365)]
+    best = max(days, key=lambda x: x[1]); this = sum(h for _, h in days[:7]); last = sum(h for _, h in days[7:14])
+    run = 0
+    for _, h in days:
+        if not h: break
+        run += 1
+    left = ""
+    return (f"🏅 Records & Stats\n━━━━━━━━━━━━\n⏱ අද: {days[0][1]:.1f}h / 15h\n🔥 පාඩම් streak: {run} දවස්\n"
+            f"🏆 හොඳම දවස: {best[1]:.1f}h ({ds(best[0])})\n📅 අන්තිම දවස් 7: {this:.1f}h\n"
+            f"{'📈' if this >= last else '📉'} කලින් දවස් 7ට වඩා: {this - last:+.1f}h\n📚 අවුරුද්දේ මුළු: {sum(h for _, h in days):.1f}h")
 
 async def post_progress(bot, uid, ym=None):
     from telegram import InputMediaPhoto
@@ -923,8 +992,8 @@ async def post_progress(bot, uid, ym=None):
     else:
         cur = ds(today())[:7]; wk = week_hours()
         hrs = [study_on(D, d) for d in wk if d <= today()]
-        jobs = [("week", ds(wk[0]), str(hrs), lambda: weekly_img(D), f"📅 Week {ds(wk[0])} → {ds(wk[-1])} · {sum(hrs):.1f}h"),
-                ("month", cur, month_text(D, cur), lambda: month_img(D, cur), month_text(D, cur))]
+        jobs = [("week", ds(wk[0]), "v2" + str(hrs), lambda: weekly_img(D), f"📅 Week {ds(wk[0])} → {ds(wk[-1])} · {sum(hrs):.1f}h"),
+                ("month", cur, "v2" + month_text(D, cur), lambda: month_img(D, cur), month_text(D, cur))]
         for name, period, sig, img, cap in jobs:
             old = st.get(name)
             if old and old[0] == period:
@@ -936,6 +1005,7 @@ async def post_progress(bot, uid, ym=None):
             else:
                 sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"])
                 st[name] = [period, sent.message_id, sig]
+    if not ym: await upsert_text(bot, st, "records", GROUP, st["t"], records_text(D))
     await _db_put(uid, {"_prog": st})
 
 async def cmd_month(update, ctx):
@@ -947,6 +1017,116 @@ async def cmd_month(update, ctx):
         await post_progress(ctx.bot, uid, a); await update.effective_message.reply_text("✅ Progress topic එකට දැම්මා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text("⚠️ /month හෝ /month 2026-11 විදිහට යවන්න")
+
+# ---------- template charts
+P, INK = (100, 40, 220), (25, 10, 75)
+def _bg(n):
+    im = Image.open(os.path.join(HERE, n)).convert("RGB"); return im, ImageDraw.Draw(im)
+def _jpg(im):
+    b = io.BytesIO(); im.save(b, "JPEG", quality=93); b.seek(0); b.name = "chart.jpg"; return b
+def _plot(dr, pts, vals, size):
+    if len(pts) > 1: dr.line(pts, fill=P, width=5)
+    for (x, y), v in zip(pts, vals):
+        dr.ellipse((x - 8, y - 8, x + 8, y + 8), fill=P, outline=(255, 255, 255), width=2)
+        if v: _txt(dr, (x, y - 22), f"{v:g}", size, INK)
+def _cover(im, dr, box, text, size):
+    dr.rectangle(box, fill=im.getpixel((box[2], box[1]))); _txt(dr, (box[0], (box[1] + box[3]) // 2), text, size, INK, anchor="lm")
+
+def weekly_img(D):
+    im, dr = _bg("week_bg.jpg")
+    vals = [round(study_on(D, d), 1) for d in week_hours() if d <= today()]
+    _plot(dr, [(151 + i * 116, 697 - min(v, 24) * 18.83) for i, v in enumerate(vals)], vals, 22)
+    tot = sum(vals); pct = min(round(tot / 105 * 100), 100)
+    _cover(im, dr, (150, 862, 320, 912), f"{tot:.1f}h", 46)
+    _cover(im, dr, (452, 862, 625, 912), f"{tot / max(len(vals), 1):.1f}h", 46)
+    _cover(im, dr, (828, 866, 912, 914), f"{pct}%", 32)
+    dr.arc((765, 861, 817, 913), -90, -90 + 3.6 * pct, fill=P, width=9)
+    return _jpg(im)
+
+def month_img(D, ym):
+    y_, m = map(int, ym.split("-")); d = date(y_, m, 1); vals = []
+    while d.month == m and d <= today(): vals.append(round(study_on(D, d), 1)); d += timedelta(1)
+    im, dr = _bg("month_bg.jpg")
+    _plot(dr, [(140 + i * 35.23, 677 - min(v, 24) * 15.08) for i, v in enumerate(vals)], vals, 16)
+    _txt(dr, (640, 800), f"{ym}  ·  Total {sum(vals):.1f}h / 300h  ·  Avg {sum(vals) / max(len(vals), 1):.1f}h", 30, INK)
+    return _jpg(im)
+
+def marks_img(label, vals):
+    part = (label.split(" · ") + ["", "", ""])
+    im, dr = _bg("marks_bg.jpg")
+    for x0, x1, t in ((148, 360, part[0]), (543, 755, part[1]), (947, 1180, part[2] or "Final")):
+        _cover(im, dr, (x0, 208, x1, 230), t[:18], 19)
+    last = vals[-31:]
+    _plot(dr, [(118 + i * 36.37, 689 - max(0, min(v, 100)) * 3.43) for i, v in enumerate(last)], last, 17)
+    _txt(dr, (640, 805), f"Average {sum(vals) / len(vals):.1f}  ·  Best {max(vals):g}  ·  Latest {vals[-1]:g}  ·  {len(vals)} papers", 30, INK)
+    return _jpg(im)
+
+def marks_cap(label, vals):
+    avg = sum(vals) / len(vals); diff = vals[-1] - vals[-2] if len(vals) > 1 else 0
+    trend = "📈 ඉහළට" if diff > 0 else "📉 පහළට" if diff < 0 else "➖ එහෙමමයි"
+    return (f"📘 {label}\n━━━━━━━━━━━━\n🆕 අලුත්ම: {vals[-1]:g}\n🏆 හොඳම: {max(vals):g}\n📊 Average: {avg:.1f}\n"
+            f"📝 Papers: {len(vals)}\n{trend} ({diff:+g})\n🎯 Target 95 ට තව {max(0, 95 - vals[-1]):g}\n\n💪 දිගටම කරමු!")
+
+MK_START = {"Physics": {"DU Paper": [], "SR Paper": [], "Past Papers": []}, "Chemistry": {"CD Paper": [], "Past Papers": []},
+            "Pure": {"RD Paper": [], "Aja Paper": [], "Past Papers": []}, "Applied": {"Aja Paper": [], "RD Paper": [], "Past Papers": []}}
+MARK_HELP = ("✍️ Marks දාන්න:\n/mark physics past mcq=40 year=2026\n/mark chemistry cd 72\n/mark pure rd parta=60 partb=55\n"
+             "/papers - paper නම්\n/addpaper physics Samitha")
+
+def find_name(q, names):
+    q = q.lower().replace("_", " ")
+    hit = [n for n in names if n.lower() == q] or [n for n in names if n.lower().startswith(q)]
+    return hit[0] if len(hit) == 1 else None
+
+async def cmd_mark(update, ctx):
+    uid, D = await ctx_data(update); say = update.effective_message.reply_text
+    if uid not in OWNERS: return
+    data = D.get(MK) or json.loads(json.dumps(MK_START)); args = ctx.args or []
+    subj = find_name(args[0], data) if args else None
+    paper = find_name(args[1], data[subj]) if subj and len(args) > 2 else None
+    if not paper: return await say(MARK_HELP)
+    rec = {"date": ds(today()), "final": ""}; got = []
+    names = {"final": "final", "mcq": "mcq", "seq": "seq", "essay": "essay", "parta": "partA", "partb": "partB", "year": "year"}
+    for a in args[2:]:
+        k, _, v = a.rpartition("="); k = names.get((k or "final").lower())
+        try: n = float(v)
+        except ValueError: return await say(MARK_HELP)
+        if not k or (k != "year" and not 0 <= n <= 100): return await say(MARK_HELP)
+        rec[k] = int(n) if k == "year" else n
+        if k != "year": got.append(k)
+    if not got: return await say(MARK_HELP)
+    rows = data[subj][paper]; rec["round"] = str(len(rows) + 1); rec["name"] = f"{paper} {rec.get('year', len(rows) + 1)}"
+    rows.append(rec); await db_put(uid, {MK: data})
+    await say(f"✅ {subj} · {paper} save වුණා: " + ", ".join(f"{k} {rec[k]:g}" for k in got))
+
+async def cmd_papers(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS: return
+    await update.effective_message.reply_text("\n".join(f"📘 {s}: {', '.join(p)}" for s, p in (D.get(MK) or MK_START).items()))
+
+async def cmd_addpaper(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS: return
+    data = D.get(MK) or json.loads(json.dumps(MK_START)); a = ctx.args or []
+    subj = find_name(a[0], data) if a else None; name = " ".join(a[1:]).strip()[:30]
+    if not subj or not name: return await update.effective_message.reply_text(MARK_HELP)
+    data[subj].setdefault(name, []); await db_put(uid, {MK: data})
+    await update.effective_message.reply_text(f"✅ {subj} · {name}")
+
+def month_buttons():
+    from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
+    d = today().replace(day=1); out = []
+    for _ in range(12):
+        out.append(B(d.strftime("%Y %b"), callback_data="mm:" + ds(d)[:7])); d = (d - timedelta(1)).replace(day=1)
+    return K([out[i:i + 3] for i in range(0, 12, 3)])
+
+async def cmd_months(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid in OWNERS: await update.effective_message.reply_text("📅 මාසේ තෝරන්න", reply_markup=month_buttons())
+
+async def on_month(update, ctx):
+    q = update.callback_query; await q.answer()
+    uid, D = await ctx_data(update); ym = q.data[3:]
+    if uid in OWNERS: await q.message.reply_photo(month_img(D, ym), caption=month_text(D, ym))
 
 async def cmd_chart(update, ctx):
     uid, D = await ctx_data(update)
