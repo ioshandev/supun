@@ -1082,7 +1082,7 @@ if(r.final===null)return;d[s][p].push(r);store.set(MK,d);setTimeout(()=>location
 <script>(()=>{const $i=i=>document.getElementById(i),home=$i('home'),C=['#1e3a8a','#60a5fa','#818cf8','#06b6d4','#a5b4fc','#0369a1'],col={};
 const colour=k=>col[k]||(col[k]=mc[k]||C[Object.keys(col).length%C.length]);
 function day(d){const o={},x=((sdb[d.getFullYear()+'-'+d.getMonth()]||{})[d.getDate()])||{};for(const t of Object.values(x))for(const[k,v]of Object.entries(t))o[k]=(o[k]||0)+(+v||0);return o}
-const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);let sel=null,mo=-1;
+const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);let sel=null,mo=0;
 const bar=(label,o,max,i)=>`<div data-b="${i}"><span>${sum(o).toFixed(1)}</span><span class="st1" style="height:${sum(o)/max*130}px">${Object.entries(o).map(([k,v])=>`<span style="height:${v/max*130}px;background:${colour(k)}"></span>`).join('')}</span>${label}</div>`;
 const box=document.createElement('div');box.id='shx';
 function draw(){const n=new Date(),wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(n);d.setDate(d.getDate()-(n.getDay()+6)%7+i);return d}),w=wk.map(day),wm=Math.max(8,...w.map(sum));
@@ -1102,5 +1102,9 @@ let add=false;for(const p of Object.values(pdb))if(p.papers)for(const y of['2022
 .pp{display:block!important}.pp .rds{display:grid!important;grid-template-columns:repeat(10,1fr);gap:3px;width:100%}.pp .rds>*{min-width:0!important;width:100%!important;padding:7px 0!important;margin:0}
 #cal .hb{display:block;width:100%;text-align:left;border:0;background:var(--inp);color:var(--text);padding:12px;margin-top:6px}
 .stc .mh{display:flex;justify-content:space-between;align-items:center}.stc .mh button{border:0;background:var(--inp);color:var(--text);padding:8px 16px}.stc .bs.sc{overflow-x:auto;gap:4px}.stc .bs.sc>div{flex:0 0 26px}</style>
+<style>.stc .bs.sc{overflow:visible!important;gap:2px!important}.stc .bs.sc>div{flex:1 1 0!important;min-width:0;font-size:.52rem!important}.stc .bs.sc>div>span:first-child{writing-mode:vertical-rl;min-height:26px}
+@media(min-width:900px){#home{display:flex!important;align-items:stretch!important;width:100%}#home>*{width:100%}body>section{max-width:900px!important;width:100%;margin-inline:auto}}
+body>section.cur{animation:in .35s ease}@keyframes in{from{opacity:0;transform:translateY(14px)}}button{transition:transform .15s,background .25s}button:active{transform:scale(.95)}</style>
+<script>(()=>{const hide=()=>document.querySelectorAll('#hero h3').forEach(x=>{if(x.textContent.includes('සති progress'))x.parentElement.style.setProperty('display','none','important')});hide();addEventListener('focus',hide);setTimeout(hide,800)})();</script>
 </body>
 </html>

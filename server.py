@@ -143,7 +143,7 @@ def today(): return now().date()
 def ds(d): return d.isoformat()
 def esc(x): return html.escape(str(x))
 def uid8(): return uuid.uuid4().hex[:8]
-def habs(D): return D.get("habits") or HAB_DEF
+def habs(D): return [[h.get("id"), h.get("t", "")] if isinstance(h, dict) else h for h in (D.get("habits") or HAB_DEF)]
 def hlog(D): return D.setdefault("hlog", {})
 def day_pct(D, d):
     ids = [h[0] for h in habs(D)]
@@ -341,23 +341,23 @@ def weekly_img(D):
 
 # ============================================================ pages (text, keyboard)
 def grid(rows, per=3): return [rows[i:i + per] for i in range(0, len(rows), per)]
-def home_btn(): return [B("🏠 මුල් පිටුව", callback_data="go:home")]
+def home_btn(): return [B("🏠 Home", callback_data="go:home")]
 def menu_kb():
-    items = [("✅ පුරුදු", "habits"), ("📅 සැලසුම", "planner"), ("📚 අධ්‍යයන", "study"), ("🧠 වැරදි", "mist"), ("⏱️ Focus", "focus"),
-             ("🎯 ඉලක්ක", "targets"), ("📝 Papers", "papers"), ("📈 ලකුණු", "marks"), ("🗓️ දින 90", "plan"), ("🧭 Roadmap", "roadmap"),
-             ("🌠 සිහින", "dreams"), ("💡 දුර්වලතා", "ls"),
-             ("📋 අද", "today"), ("📊 Report", "report"), ("🏆 Level", "stats"), ("🔁 Revise", "revise"), ("📒 Notes", "notes"),
+    items = [("✅ Habits", "habits"), ("📅 Plan", "planner"), ("📚 Study", "study"), ("🧠 Mistakes", "mist"), ("⏱️ Focus", "focus"),
+             ("🎯 Targets", "targets"), ("📝 Papers", "papers"), ("📈 Marks", "marks"), ("🗓️ 90 Days", "plan"), ("🧭 Roadmap", "roadmap"),
+             ("🌠 Dreams", "dreams"), ("💡 Weakness", "ls"),
+             ("📋 Today", "today"), ("📊 Report", "report"), ("🏆 Level", "stats"), ("🔁 Revise", "revise"), ("📒 Notes", "notes"),
              ("💬 Motivation", "quote"), ("⚙️ Settings", "settings"), ("🤖 AI", "ai")]
     rows = [[B("🌐 Website (Full Dashboard)", web_app=WebAppInfo(PUBLIC + "/"))]] if PUBLIC else []
     return M(rows + grid([B(l, callback_data="go:" + p) for l, p in items]))
 
-BOTTOM = {"📋 අද": "today", "✅ පුරුදු": "habits", "📚 අධ්‍යයන": "study", "⏱️ Focus": "focus", "📊 Report": "report",
+BOTTOM = {"📋 Today": "today", "✅ Habits": "habits", "📚 Study": "study", "⏱️ Focus": "focus", "📊 Report": "report",
           "🏆 Level": "stats", "🤖 AI": "ai", "💬 Motivation": "quote"}
 def reply_kb(meta):
     web = KeyboardButton("🧑‍💻 Web APP ✅", web_app=WebAppInfo(PUBLIC + "/")) if PUBLIC else KeyboardButton("🧑‍💻 Web APP ✅")
     K = KeyboardButton
     return ReplyKeyboardMarkup([[K("🕐 Count Down 🍀"), web],
-                                [K("📋 අද"), K("✅ පුරුදු"), K("📚 අධ්‍යයන")],
+                                [K("📋 Today"), K("✅ Habits"), K("📚 Study")],
                                 [K("⏱️ Focus"), K("📊 Report"), K("🏆 Level")],
                                 [K("🤖 AI"), K("💬 Motivation")],
                                 [K("🔔 Notifications: ON" if meta.get("notif", True) else "🔕 Notifications: OFF")]],
@@ -543,7 +543,7 @@ PAGES = dict(plan=p_plan, ls=p_ls, habits=p_habits, planner=p_planner, study=p_s
 
 def render(name, D, ctx=None):
     if name == "home": return home_caption(D), menu_kb(), banner(D)[0]
-    if name == "report": return report_text(D), M([[B("📋 අද", callback_data="go:today"), B("🏆 Level", callback_data="go:stats")], home_btn()]), weekly_img(D)
+    if name == "report": return report_text(D), M([[B("📋 Today", callback_data="go:today"), B("🏆 Level", callback_data="go:stats")], home_btn()]), weekly_img(D)
     if name == "focus":
         tx, kb = p_focus(D, fs=(ctx.user_data.get("fsub", "Physics") if ctx else "Physics"), active=(D.get("_meta") or {}).get("focus")); return tx, kb, None
     tx, kb = PAGES[name](D); return tx, kb, None
@@ -826,48 +826,50 @@ def marks_img(title, vals):
 
 MARKS_GROUP = int(os.environ.get("MARKS_GROUP_ID", "0") or 0) or GROUP
 
-async def sync_marks(bot, uid):
-    from telegram import InputMediaPhoto
-    D = await db_load(uid); st = D.get(f"_ana{MARKS_GROUP}") or {"t": {}, "m": {}}
-    for subj, series in (D.get(MK) or {}).items():
-        for paper, rows in series.items():
-            past = paper == "Past Papers"
-            for part in ("final", "mcq", "seq", "essay", "partA", "partB"):
-                vals = []
-                for r in rows:
-                    try: vals.append(float(r[part]))
-                    except Exception: pass
-                if not vals: continue
-                name = f"{'Maths' if subj in ('Pure', 'Applied') else SUBJ.get(subj, subj)} {'Past Papers' if past else 'Class Papers'}"
-                label = f"{SUBJ.get(subj, subj)} · {paper}" + (f" · {part.upper()}" if part != "final" else "")
-                old = st["m"].get(label)
-                if old and old[1] == ["v2"] + vals: continue
-                if name not in st["t"]:
-                    st["t"][name] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + name)).message_thread_id
-                mid = None
-                if old:
-                    try:
-                        await bot.edit_message_media(InputMediaPhoto(marks_img(label, vals), caption=marks_cap(label, vals)), chat_id=MARKS_GROUP, message_id=old[0]); mid = old[0]
-                    except Exception as e: log.warning("marks edit: %s", e)
-                if not mid:
-                    mid = (await bot.send_photo(MARKS_GROUP, marks_img(label, vals), caption=marks_cap(label, vals), message_thread_id=st["t"][name])).message_id
-                st["m"][label] = [mid, ["v2"] + vals]
-                await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
+def tag(r, n):
+    return f"{r.get('year') or n}({r.get('round') or n})"[:12]
 
-async def sync_summaries(bot, uid):
-    D = await db_load(uid); st = D.get(f"_ana{MARKS_GROUP}") or {}
-    groups = {}
+async def sync_marks(bot, uid, limit=8):
+    """Keeps, per paper, its charts then one analysis text, in order. Returns True if more are waiting."""
+    from telegram import InputMediaPhoto
+    D = await db_load(uid); key = f"_an3{MARKS_GROUP}"; old = D.get(f"_ana{MARKS_GROUP}") or {}
+    st = D.get(key) or {"t": dict(old.get("t", {})), "m": {}}
+    for x in list(old.get("m", {}).values()) + list(old.get("s", {}).values()):  # clear the old jumbled posts
+        try: await bot.delete_message(MARKS_GROUP, x[0])
+        except Exception as e: log.warning("old marks post: %s", e)
+    if old: await _db_put(uid, {f"_ana{MARKS_GROUP}": {}})
+    sent = 0
     for subj, series in (D.get(MK) or {}).items():
         base = "Maths" if subj in ("Pure", "Applied") else SUBJ.get(subj, subj)
         for paper, rows in series.items():
-            if not nums(rows, "final"): continue
-            kind = "Past Papers" if paper == "Past Papers" else "Class Papers"
-            label = f"{subj} {paper}" if base == "Maths" else paper
-            groups.setdefault(f"{base} {kind}", []).append((label, rows))
-    for name, papers in groups.items():
-        if name in st.get("t", {}):
-            await upsert_text(bot, st.setdefault("s", {}), name, MARKS_GROUP, st["t"][name], summary_text(name, papers))
-            await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
+            name = f"{base} {'Past Papers' if paper == 'Past Papers' else 'Class Papers'}"
+            parts = ("final", "partA", "partB") if base == "Maths" else ("final", "mcq", "seq", "essay")
+            for part in parts + ("text",):
+                label = f"{SUBJ.get(subj, subj)} · {paper} · {part}"
+                got = [(n + 1, r) for n, r in enumerate(rows) if nums([r], "final" if part == "text" else part)]
+                vals = [nums([r], "final" if part == "text" else part)[0] for _, r in got]; tags = [tag(r, n) for n, r in got]
+                if part == "text":
+                    sig = summary_text(f"{SUBJ.get(subj, subj)} {paper}", [(paper, rows)])
+                else:
+                    sig = str([part, vals, tags])
+                had = st["m"].get(label)
+                if had and had[1] == sig: continue
+                if not had and sent >= limit: return True
+                if name not in st["t"]:
+                    st["t"][name] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + name)).message_thread_id
+                short = f"{SUBJ.get(subj, subj)} · {paper} · {part.upper()}"
+                cap = marks_cap(short, vals) if vals else f"📘 {short}\n━━━━━━━━━━━━\n⏳ තාම marks නෑ"
+                try:
+                    if had and part == "text": await bot.edit_message_text(sig, chat_id=MARKS_GROUP, message_id=had[0])
+                    elif had: await bot.edit_message_media(InputMediaPhoto(marks_img(short, vals, tags), caption=cap), chat_id=MARKS_GROUP, message_id=had[0])
+                    else:
+                        t = st["t"][name]
+                        msg = await (bot.send_message(MARKS_GROUP, sig, message_thread_id=t) if part == "text" else bot.send_photo(MARKS_GROUP, marks_img(short, vals, tags), caption=cap, message_thread_id=t))
+                        had = [msg.message_id]; sent += 1
+                    st["m"][label] = [had[0], sig]; await _db_put(uid, {key: st})
+                except Exception as e:
+                    log.warning("marks %s: %s", label, e); return True
+    return False
 
 _db_put = db_put
 async def db_put(uid, patch):
@@ -877,7 +879,7 @@ async def db_put(uid, patch):
         except Exception as e: log.warning("progress: %s", e)
     if MARKS_GROUP and uid in OWNERS and MK in patch:
         try:
-            b = (await get_bot_app()).bot; await sync_marks(b, uid); await sync_summaries(b, uid)
+            b = (await get_bot_app()).bot; await sync_marks(b, uid)
         except Exception as e: log.warning("marks analysis: %s", e)
     return res
 
@@ -892,7 +894,7 @@ async def cmd_analyse(update, ctx):
                 if n not in st["t"]:
                     st["t"][n] = (await ctx.bot.create_forum_topic(MARKS_GROUP, "📈 " + n)).message_thread_id
                     await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
-        await sync_marks(ctx.bot, uid); await sync_summaries(ctx.bot, uid); await update.effective_message.reply_text("✅ Marks analysis update වුණා")
+        more = await sync_marks(ctx.bot, uid); await update.effective_message.reply_text("⏳ තව charts තියෙනවා. විනාඩියකින් ආයෙ /analyse යවන්න" if more else "✅ Marks analysis update වුණා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
 
@@ -1020,9 +1022,9 @@ async def cmd_month(update, ctx):
 
 # ---------- template charts
 P, INK = (100, 40, 220), (25, 10, 75)
-def _bg(n):
+def _tpl_bg(n):
     im = Image.open(os.path.join(HERE, n)).convert("RGB"); return im, ImageDraw.Draw(im)
-def _jpg(im):
+def _tpl_jpg(im):
     b = io.BytesIO(); im.save(b, "JPEG", quality=93); b.seek(0); b.name = "chart.jpg"; return b
 def _plot(dr, pts, vals, size):
     if len(pts) > 1: dr.line(pts, fill=P, width=5)
@@ -1033,7 +1035,7 @@ def _cover(im, dr, box, text, size):
     dr.rectangle(box, fill=im.getpixel((box[2], box[1]))); _txt(dr, (box[0], (box[1] + box[3]) // 2), text, size, INK, anchor="lm")
 
 def weekly_img(D):
-    im, dr = _bg("week_bg.jpg")
+    im, dr = _tpl_bg("week_bg.jpg")
     vals = [round(study_on(D, d), 1) for d in week_hours() if d <= today()]
     _plot(dr, [(151 + i * 116, 697 - min(v, 24) * 18.83) for i, v in enumerate(vals)], vals, 22)
     tot = sum(vals); pct = min(round(tot / 105 * 100), 100)
@@ -1041,25 +1043,29 @@ def weekly_img(D):
     _cover(im, dr, (452, 862, 625, 912), f"{tot / max(len(vals), 1):.1f}h", 46)
     _cover(im, dr, (828, 866, 912, 914), f"{pct}%", 32)
     dr.arc((765, 861, 817, 913), -90, -90 + 3.6 * pct, fill=P, width=9)
-    return _jpg(im)
+    return _tpl_jpg(im)
 
 def month_img(D, ym):
     y_, m = map(int, ym.split("-")); d = date(y_, m, 1); vals = []
     while d.month == m and d <= today(): vals.append(round(study_on(D, d), 1)); d += timedelta(1)
-    im, dr = _bg("month_bg.jpg")
+    im, dr = _tpl_bg("month_bg.jpg")
     _plot(dr, [(140 + i * 35.23, 677 - min(v, 24) * 15.08) for i, v in enumerate(vals)], vals, 16)
     _txt(dr, (640, 800), f"{ym}  ·  Total {sum(vals):.1f}h / 300h  ·  Avg {sum(vals) / max(len(vals), 1):.1f}h", 30, INK)
-    return _jpg(im)
+    return _tpl_jpg(im)
 
-def marks_img(label, vals):
+def marks_img(label, vals, tags=()):
     part = (label.split(" · ") + ["", "", ""])
-    im, dr = _bg("marks_bg.jpg")
+    im, dr = _tpl_bg("marks_bg.jpg")
     for x0, x1, t in ((148, 360, part[0]), (543, 755, part[1]), (947, 1180, part[2] or "Final")):
         _cover(im, dr, (x0, 208, x1, 230), t[:18], 19)
     last = vals[-31:]
     _plot(dr, [(118 + i * 36.37, 689 - max(0, min(v, 100)) * 3.43) for i, v in enumerate(last)], last, 17)
-    _txt(dr, (640, 805), f"Average {sum(vals) / len(vals):.1f}  ·  Best {max(vals):g}  ·  Latest {vals[-1]:g}  ·  {len(vals)} papers", 30, INK)
-    return _jpg(im)
+    for i, g in enumerate(list(tags)[-31:]):
+        t = Image.new("RGBA", (96, 18), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (95, 9), g, 13, INK, anchor="rm")
+        t = t.rotate(90, expand=True); x = int(118 + i * 36.37)
+        dr.rectangle((x - 16, 705, x + 16, 742), fill=im.getpixel((x + 18, 744))); im.paste(t, (x - 9, 697), t)
+    _txt(dr, (640, 805), f"Average {sum(vals) / max(len(vals), 1):.1f}  ·  Best {max(vals, default=0):g}  ·  Latest {(vals or [0])[-1]:g}  ·  {len(vals)} papers", 30, INK)
+    return _tpl_jpg(im)
 
 def marks_cap(label, vals):
     avg = sum(vals) / len(vals); diff = vals[-1] - vals[-2] if len(vals) > 1 else 0
@@ -1317,9 +1323,9 @@ async def cron(request: Request, t: str = "am"):
             now = datetime.now(ZoneInfo("Asia/Colombo"))
             if 6 <= now.hour <= 22:
                 q = ["පටන් ගන්න. පැයක් ඉවර වුණාම ඊළඟ එක ලේසියි.", "15h target එකට තව පියවරක්.", "Phone එක පැත්තකින් තියලා එක paper එකක්.", "වැරදුණු ප්‍රශ්නයක් ආයෙ හදන්න.", "වතුර බීලා ආපහු වැඩට."]
-                await bot_app.bot.send_message(uid, "⏰ " + q[now.hour % len(q)])
+                await bot_app.bot.send_message(uid, "⏰ <tg-spoiler>" + q[now.hour % len(q)] + "</tg-spoiler>", parse_mode="HTML")
             continue
-        msg = "🌅 සුබ උදෑසනක්! අද පොඩි පියවරක් හරි ඉස්සරහට." if t == "am" else "🌙 Task photo එක දාලා /day යවන්න.\n\n" + day_text(D)
+        msg = "🌅 සුබ උදෑසනක්! අද quote එක 👇\n<tg-spoiler>✨ අද පොඩි පියවරක් හරි ඉස්සරහට.</tg-spoiler>" if t == "am" else "🌙 Task photo එක දාලා /day යවන්න.\n\n" + day_text(D)
         await bot_app.bot.send_message(uid, msg, parse_mode="HTML")
         if t == "pm" and GROUP:
             try: await post_progress(bot_app.bot, uid)
