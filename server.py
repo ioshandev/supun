@@ -69,6 +69,7 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("zstat", cmd_zstat))
     bot.add_handler(CommandHandler("z", cmd_z))
     bot.add_handler(CommandHandler("resetmarks", cmd_resetmarks))
+    bot.add_handler(CommandHandler("zclass", cmd_zclass))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -838,28 +839,28 @@ def tag(r, n):
 async def _sync_marks(bot, uid, limit=8):
     """Keeps, per paper, its charts then one analysis text, in order. Returns True if more are waiting."""
     from telegram import InputMediaPhoto
-    D = await db_load(uid); key = f"_an3{MARKS_GROUP}"; old = D.get(f"_ana{MARKS_GROUP}") or {}
-    st = D.get(key) or {"t": dict(old.get("t", {})), "m": {}}
+    D = await db_load(uid); key = f"_an4{MARKS_GROUP}"; old = D.get(f"_an3{MARKS_GROUP}") or D.get(f"_ana{MARKS_GROUP}") or {}
+    st = D.get(key) or {"t": {k: v for k, v in old.get("t", {}).items() if k.endswith("Past Papers")}, "m": {}}
     for x in list(old.get("m", {}).values()) + list(old.get("s", {}).values()):  # clear the old jumbled posts
         try: await bot.delete_message(MARKS_GROUP, x[0])
         except Exception as e: log.warning("old marks post: %s", e)
-    if old: await _db_put(uid, {f"_ana{MARKS_GROUP}": {}})
+    if old: await _db_put(uid, {f"_an3{MARKS_GROUP}": {}, f"_ana{MARKS_GROUP}": {}, key: st})
     sent = 0
-    for n in (f"{a} {k}" for a in ("Physics", "Chemistry", "Maths") for k in ("Class Papers", "Past Papers")):
+    for n in (f"{a} {k}" for a in ("Physics", "Chemistry", "Maths") for k in ("Past Papers",)):
         if limit and n not in st["t"]:
             st["t"][n] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + n)).message_thread_id
             await _db_put(uid, {key: st})
     for subj, series in (D.get(MK) or {}).items():
         base = "Maths" if subj in ("Pure", "Applied") else SUBJ.get(subj, subj)
         for paper, rows in series.items():
-            name = f"{base} {'Past Papers' if paper == 'Past Papers' else 'Class Papers'}"
+            name = f"{base} Past Papers" if paper == "Past Papers" else f"{ICON.get(subj, '📘')} {SUBJ.get(subj, subj)} {paper}"
             parts = ("final", "partA", "partB") if base == "Maths" else ("final", "mcq", "seq", "essay")
             for part in parts + ("text",):
                 label = f"{SUBJ.get(subj, subj)} · {paper} · {part}"
                 got = [(n + 1, r) for n, r in enumerate(rows) if nums([r], "final" if part == "text" else part)]
                 vals = [nums([r], "final" if part == "text" else part)[0] for _, r in got]; tags = [tag(r, n) for n, r in got]
                 if part == "text":
-                    sig = summary_text(f"{SUBJ.get(subj, subj)} {paper}", [(paper, rows)])
+                    sig = summary_text(f"{SUBJ.get(subj, subj)} {paper}", [(paper, rows)]) + history(rows)
                 else:
                     sig = str([part, vals, tags])
                 had = st["m"].get(label)
@@ -879,6 +880,9 @@ async def _sync_marks(bot, uid, limit=8):
                         t = st["t"][name]
                         msg = await (bot.send_message(MARKS_GROUP, sig, message_thread_id=t) if part == "text" else bot.send_photo(MARKS_GROUP, marks_img(short, vals, tags), caption=cap, message_thread_id=t))
                         had = [msg.message_id]; sent += 1
+                        if part == "text":
+                            try: await bot.pin_chat_message(MARKS_GROUP, msg.message_id, disable_notification=True)
+                            except Exception as e: log.warning("pin: %s", e)
                     st["m"][label] = [had[0], sig]; await _db_put(uid, {key: st})
                 except Exception as e:
                     log.warning("marks %s: %s", label, e); return True
@@ -1196,17 +1200,65 @@ def z_messages(D, z, year):
     out["final"] = "\n".join(lines) + "\n\nℹ️ Admission guarantee එකක් නෙවෙයි."
     return out
 
+ICON = {"Physics": "⚛️", "Chemistry": "🧪", "Pure": "📐", "Applied": "⚙️"}
+
+def history(rows):
+    out = []
+    for n, r in list(enumerate(rows, 1))[-8:]:
+        p = [f"{k.upper()} {r[k]}" for k in ("final", "mcq", "seq", "essay", "partA", "partB") if str(r.get(k, "")) not in ("", "None")]
+        if p: out.append(f"• {tag(r, n)} {r.get('date', '')}: " + " · ".join(p))
+    return "\n\n🗂 අන්තිම papers\n" + "\n".join(out) if out else ""
+
+def year_table(D, stats, subj):
+    keys = ("Pure", "Applied") if subj == "Combined Maths" else (subj,)
+    years = sorted({str(r.get("year")) for k in keys for r in ((D.get(MK) or {}).get(k) or {}).get("Past Papers", []) if r.get("year")})
+    out = []
+    for y in years:
+        x, st = z_mark(D, subj, y), stats.get(f"{subj}|{y}")
+        if x is not None: out.append(f"• {y}: {x:g}" + (f" → Z {(x - st[0]) / st[1]:.4f}" if st and st[0] is not None and st[1] else " (mean/SD නෑ)"))
+    return "\n\n📅 අවුරුදු අනුව\n" + "\n".join(out) if out else ""
+
+def class_z(D, stats):
+    out, every = {}, []
+    for label, keys in (("Combined Maths", ("Pure", "Applied")), ("Physics", ("Physics",)), ("Chemistry", ("Chemistry",))):
+        lines, zs = [f"🏫 {label} · Class Paper Z", "━━━━━━━━━━━━"], []
+        for k in keys:
+            for paper, rows in ((D.get(MK) or {}).get(k) or {}).items():
+                v = nums(rows, "final")
+                if paper == "Past Papers" or not v: continue
+                st = stats.get(f"C|{k}|{paper}")
+                if st and st[0] is not None and st[1]:
+                    zs.append((v[-1] - st[0]) / st[1]); lines.append(f"{ICON[k]} {paper}: {v[-1]:g} → Z {zs[-1]:.4f}")
+                else: lines.append(f"{ICON[k]} {paper}: {v[-1]:g} (mean/SD නෑ)")
+        if zs: every.append(sum(zs) / len(zs)); lines.append(f"\n📊 විෂය average Z: {every[-1]:.4f}")
+        out[label] = "\n".join(lines) if len(lines) > 2 else "\n".join(lines + ["⏳ class paper marks නෑ"])
+    out["final"] = "🏁 Class Papers · Final Z\n━━━━━━━━━━━━\n" + (f"🧮 {sum(every) / 3:.4f} (estimate)" if len(every) == 3 else "⏳ විෂය 3ටම mean/SD සහ marks ඕන\n/zclass physics samitha MEAN SD")
+    return out
+
 async def sync_z(bot, uid, year=None):
     D = await db_load(uid); z = D.get("_z") or {}; data = D.get("zcalc") or {}
     year = str(year or data.get("year") or today().year)
     merged = {"stats": {**z.get("stats", {}), **data.get("stats", {})}, "official": data.get("official", z.get("official"))}
     box = z.setdefault(f"z{MARKS_GROUP}", {"m": {}})
-    if "t" not in box:
-        box["t"] = (await bot.create_forum_topic(MARKS_GROUP, "🎯 Z-Score")).message_thread_id
-        await _db_put(uid, {"_z": z})
-    for name, text in z_messages(D, merged, year).items():
-        await upsert_text(bot, box["m"], f"{year}|{name}", MARKS_GROUP, box["t"], text)
-        await _db_put(uid, {"_z": z})
+    past = z_messages(D, merged, year)
+    for n in Z_SUBJ: past[n] += year_table(D, merged["stats"], n)
+    for tk, mk, title, msgs, pre in (("t", "m", "🎯 Past Paper Z", past, f"{year}|"), ("ct", "c", "🏫 Class Paper Z", class_z(D, merged["stats"]), "")):
+        if tk not in box:
+            box[tk] = (await bot.create_forum_topic(MARKS_GROUP, title)).message_thread_id
+            await _db_put(uid, {"_z": z})
+        for name, text in msgs.items():
+            await upsert_text(bot, box.setdefault(mk, {}), pre + name, MARKS_GROUP, box[tk], text[:4000])
+            await _db_put(uid, {"_z": z})
+
+async def cmd_zclass(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS or not MARKS_GROUP: return
+    data = D.get(MK) or MK_START
+    try:
+        s, p, mean, sd = ctx.args; subj = find_name(s, data); paper = find_name(p, data[subj])
+        mean, sd = float(mean), float(sd); assert paper and 0 <= mean <= 100 and 0 < sd <= 100
+    except Exception: return await update.effective_message.reply_text("උදා: /zclass physics samitha MEAN SD")
+    await z_save(update, ctx, lambda z: z["stats"].update({f"C|{subj}|{paper}": [mean, sd]}))
 
 async def z_save(update, ctx, change, year=None):
     uid, D = await ctx_data(update)
@@ -1238,12 +1290,12 @@ async def cmd_z(update, ctx):
 async def cmd_resetmarks(update, ctx):
     uid, _ = await ctx_data(update)
     if uid not in OWNERS: return
-    await _db_put(uid, {f"_an3{MARKS_GROUP}": {}, f"_ana{MARKS_GROUP}": {}})
+    await _db_put(uid, {f"_an4{MARKS_GROUP}": {}, f"_an3{MARKS_GROUP}": {}, f"_ana{MARKS_GROUP}": {}})
     z = (await db_load(uid)).get("_z")
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
 
-NEW_CMDS = [("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("mark", "✍️ Marks දාන්න"),
+NEW_CMDS = [("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("zclass", "Class paper mean / SD"), ("mark", "✍️ Marks දාන්න"),
             ("papers", "📝 Paper නම්"), ("addpaper", "➕ අලුත් paper"), ("chart", "Paper chart"), ("months", "📅 මාස charts"),
             ("month", "📊 Progress"), ("day", "📤 අද report"), ("resetmarks", "♻️ Marks reset")]
 

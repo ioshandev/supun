@@ -1123,5 +1123,18 @@ box.addEventListener('change',e=>{const k=e.target.dataset.z;if(!k)return;const 
 if(k==='year')d.year=v;else if(k==='official'){if(v==='')delete d.official;else d.official=+v}else{const[s,i]=k.split('|'),key=s+'|'+(d.year||2024),t=d.stats[key]||[];t[i]=v===''?null:+v;d.stats[key]=t;d.year=d.year||2024}
 store.set('zcalc',d);draw()});
 document.addEventListener('click',e=>{if(!box.contains(e.target))setTimeout(draw,100)});draw();fetch('/z/data/cutoffs.json').then(r=>r.json()).then(c=>{cut=c;draw()}).catch(()=>{})})();</script>
+<style>.ov{position:fixed;inset:0;z-index:60;background:var(--bg);overflow:auto;padding:18px 14px 110px}.ov[hidden]{display:none}.ov>*{max-width:600px;margin:0 auto 12px}#pz #zc{display:block!important}
+#dock .lb{display:none}#dock button.on .lb{display:inline;margin-left:5px}#dock button{padding:12px 11px!important}
+.ac{display:flex;gap:12px;align-items:center;background:var(--card);border-radius:22px;padding:14px}.ac span{font-size:1.8rem}.ac div{flex:1}.ov input{width:100%}.ov button{border:0;background:var(--inp);color:var(--text);padding:12px 16px}@media(min-width:900px){.ov{left:210px}}</style>
+<script>(()=>{const $i=i=>document.getElementById(i),dock=$i('dock'),mb=$i('mb');
+const ov=id=>{const d=document.createElement('div');d.className='ov';d.id=id;d.hidden=true;document.body.append(d);return d},pz=ov('pz'),pa=ov('pa');pz.append($i('zc'));
+const nav=(e,l,attr,v)=>{const b=document.createElement('button');b.setAttribute(attr,v);b.innerHTML=e;dock.insertBefore(b,mb);return b};
+nav('🎯','Z-Score','data-ov','pz');nav('🏆','Awards','data-ov','pa');
+const names={hero:['🏠','Home'],study:['📚','Study'],marks:['📈','Marks'],papers:['📝','Papers'],pz:['🎯','Z-Score'],pa:['🏆','Awards']};
+dock.querySelectorAll('button').forEach(b=>{const n=names[b.dataset.go||b.dataset.ov];if(n)b.innerHTML=`${n[0]}<span class="lb">${n[1]}</span>`});
+function ach(){const a=store.get('ach',[]);pa.innerHTML='<h2>🏆 Achievements</h2><input id="ae" placeholder="Emoji (🥇)" maxlength="4"><input id="at" placeholder="මොකක්ද ජයග්‍රහණය?"><button id="aa">➕ Add</button>'+a.map((x,i)=>`<div class="ac"><span>${esc(x.e)}</span><div><b>${esc(x.t)}</b><br><small>${esc(x.d)}</small></div><button data-x="${i}">✕</button></div>`).reverse().join('')}
+pa.addEventListener('click',e=>{const a=store.get('ach',[]);if(e.target.id==='aa'){const t=$i('at').value.trim();if(!t)return;a.push({e:$i('ae').value.trim()||'🏅',t,d:dk(new Date())})}else if(e.target.dataset.x&&confirm('මකන්නද?'))a.splice(+e.target.dataset.x,1);else return;store.set('ach',a);ach()});
+let cur=null;document.addEventListener('click',e=>{const o=e.target.closest('[data-ov]'),g=e.target.closest('[data-go]');if(o){cur=o.dataset.ov;if(cur==='pa')ach()}else if(g)cur=null;else return;pz.hidden=cur!=='pz';pa.hidden=cur!=='pa';
+setTimeout(()=>{if(cur)dock.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.ov===cur));else dock.querySelectorAll('[data-ov]').forEach(b=>b.classList.remove('on'))},150)},true)})();</script>
 </body>
 </html>
