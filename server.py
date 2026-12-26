@@ -77,6 +77,7 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("doubt", cmd_book))
     bot.add_handler(CommandHandler("formula", cmd_book))
     bot.add_handler(CommandHandler("mistake", cmd_book))
+    bot.add_handler(CommandHandler("setup", cmd_setup))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -842,7 +843,11 @@ def marks_img(title, vals):
 MARKS_GROUP = int(os.environ.get("MARKS_GROUP_ID", "0") or 0) or GROUP
 
 def tag(r, n):
-    return f"{r.get('year') or r.get('name') or n} R{r.get('round') or n}"[:26]
+    rd = r.get("round") or n
+    if r.get("year"): return f"{str(r['year'])[-2:]}R{rd}"
+    words = [w for w in str(r.get("name") or "").split() if w.lower() != "paper"]
+    code = "".join(w if w.isupper() or w.isdigit() else w[0].upper() for w in words)[:4]
+    return f"{code}·{rd}" if code else f"R{rd}"
 
 async def _sync_marks(bot, uid, limit=8):
     """Keeps, per paper, its charts then one analysis text, in order. Returns True if more are waiting."""
@@ -1097,12 +1102,11 @@ def marks_img(label, vals, tags=()):
         _cover(im, dr, (x0, 208, x1, 230), t[:18], 19)
     last = vals[-31:]
     _plot(dr, [(118 + i * 36.37, 689 - max(0, min(v, 100)) * 3.43) for i, v in enumerate(last)], last, 17)
-    big = Image.new("RGB", (1280, 1060), im.getpixel((1270, 845))); big.paste(im.crop((0, 0, 1280, 705)), (0, 0)); im = big; dr = ImageDraw.Draw(im)
-    dr.rounded_rectangle((28, 700, 1252, 980), 34, fill=(250, 248, 255))
+    dr.rectangle((106, 703, 1225, 744), fill=im.getpixel((1225, 747)))
     for i, g in enumerate(list(tags)[-31:]):
-        t = Image.new("RGBA", (255, 26), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (253, 13), g, 19, INK, anchor="rm")
-        t = t.rotate(90, expand=True); im.paste(t, (int(118 + i * 36.37) - 13, 710), t)
-    _txt(dr, (640, 1020), f"Average {sum(vals) / max(len(vals), 1):.1f}  ·  Best {max(vals, default=0):g}  ·  Latest {(vals or [0])[-1]:g}  ·  {len(vals)} papers", 30, INK)
+        t = Image.new("RGBA", (50, 18), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (49, 9), g, 12, INK, anchor="rm")
+        t = t.rotate(90, expand=True); im.paste(t, (int(118 + i * 36.37) - 9, 699), t)
+    _txt(dr, (640, 805), f"Average {sum(vals) / max(len(vals), 1):.1f}  ·  Best {max(vals, default=0):g}  ·  Latest {(vals or [0])[-1]:g}  ·  {len(vals)} papers", 30, INK)
     return _tpl_jpg(im)
 
 def bar10(v): return "▰" * round(v / 10) + "▱" * (10 - round(v / 10))
@@ -1247,7 +1251,8 @@ def class_z(D, stats):
 
 async def sync_z(bot, uid, year=None):
     D = await db_load(uid); z = D.get("_z") or {}; data = D.get("zcalc") or {}
-    year = str(year or data.get("year") or today().year)
+    ys = [str(r.get("year")) for p in (D.get(MK) or {}).values() for r in p.get("Past Papers", []) if r.get("year")]
+    year = str(year or data.get("year") or max(ys, default=today().year))
     merged = {"stats": {**z.get("stats", {}), **data.get("stats", {})}, "official": data.get("official", z.get("official"))}
     box = z.setdefault(f"z{MARKS_GROUP}", {"m": {}})
     past = z_messages(D, merged, year)
@@ -1305,7 +1310,7 @@ async def cmd_resetmarks(update, ctx):
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
 
-NEW_CMDS = [("mistake", "❌ වැරැද්දක් ලියන්න"), ("formula", "📖 Formula"), ("doubt", "❓ Doubt"), ("wgoal", "🎯 සතියේ goal"), ("win", "🌟 Small win"), ("sleep", "😴 නින්ද"), ("plan", "🌅 හෙට plan"),
+NEW_CMDS = [("setup", "📂 Topics ඔක්කොම හදන්න"), ("mistake", "❌ වැරැද්දක් ලියන්න"), ("formula", "📖 Formula"), ("doubt", "❓ Doubt"), ("wgoal", "🎯 සතියේ goal"), ("win", "🌟 Small win"), ("sleep", "😴 නින්ද"), ("plan", "🌅 හෙට plan"),
             ("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("zclass", "Class paper mean / SD"), ("mark", "✍️ Marks දාන්න"),
             ("papers", "📝 Paper නම්"), ("addpaper", "➕ අලුත් paper"), ("chart", "Paper chart"), ("months", "📅 මාස charts"),
             ("month", "📊 Progress"), ("day", "📤 අද report"), ("resetmarks", "♻️ Marks reset")]
@@ -1329,7 +1334,7 @@ async def post_achievements(bot, uid, items):
     for a in items:
         k = f"{a.get('d')}|{a.get('t')}"
         if k in sent: continue
-        await bot.send_message(GROUP, f"{a.get('e', '🏅')} {a.get('t')}\n📅 {a.get('d')}\n🎉 නියමයි!", message_thread_id=await group_topic(bot, uid, "🏆 Achievements"))
+        await bot.send_message(GROUP, f"🎉 ━━━━━━━━━━━━ 🎉\n     🏆 ACHIEVEMENT\n🎉 ━━━━━━━━━━━━ 🎉\n\n{a.get('e', '🏅')}  {a.get('t')}\n\n📅  {a.get('d')}\n\n🔥  සුපිරි! දිගටම යමු 🚀", message_thread_id=await group_topic(bot, uid, "🏆 Achievements"))
         sent.append(k); await _db_put(uid, {"_ach_sent": sent})
 
 async def post_checkin(bot, uid, D):
@@ -1345,8 +1350,22 @@ async def post_book(bot, uid, items):
     for a in items:
         if a.get("id") in sent or a.get("k") not in BOOK: continue
         t = BOOK[a["k"]]
-        await bot.send_message(GROUP, f"✦ {t} ✦\n━━━━━━━━━━━━━━\n📝 {a.get('t')}\n\n📅 {a.get('d')}"[:4000], message_thread_id=await group_topic(bot, uid, t))
+        await bot.send_message(GROUP, f"✨ ━━━━━━━━━━━━ ✨\n     {t}\n✨ ━━━━━━━━━━━━ ✨\n\n📝  {a.get('t')}\n\n📅  {a.get('d')}\n\n💪  එක පියවරක් ඉස්සරහට! 🚀"[:4000], message_thread_id=await group_topic(bot, uid, t))
         sent.append(a.get("id")); await _db_put(uid, {"_book_sent": sent[-500:]})
+
+async def cmd_setup(update, ctx):
+    uid, D = await ctx_data(update); m = update.effective_message
+    if uid not in OWNERS or not GROUP: return
+    try:
+        have = dict(D.get("_topics") or {}); made = 0
+        for title in [*BOOK.values(), "🏆 Achievements", "✅ Daily Check-in"]:
+            if title in have: continue
+            tid = await group_topic(ctx.bot, uid, title); made += 1
+            await ctx.bot.send_message(GROUP, f"✦ {title} ✦\n━━━━━━━━━━━━━━\n📥 මෙතනට photo හෝ සටහන් දාන්න.", message_thread_id=tid)
+        await month_topic(ctx.bot, uid); await post_progress(ctx.bot, uid)
+        await m.reply_text(f"✅ අලුත් topics {made}ක් හැදුවා. Marks group එකේ ඒවාට /analyse යවන්න.")
+    except Exception as e:
+        log.exception(e); await m.reply_text(f"⚠️ {e}\nවිනාඩියකින් ආයෙ /setup යවන්න.")
 
 async def cmd_book(update, ctx):
     uid, D = await ctx_data(update); m = update.effective_message
@@ -1383,7 +1402,7 @@ async def on_photo(update, ctx):
         if uid not in OWNERS or not GROUP: return
         title = BOOK.get(k, "🏆 Achievements")
         note = " ".join(word[1:])
-        await ctx.bot.copy_message(GROUP, m.chat_id, m.message_id, caption=f"✦ {title} ✦\n📝 {note}\n📅 {ds(today())}"[:1000],
+        await ctx.bot.copy_message(GROUP, m.chat_id, m.message_id, caption=f"✨ {title} ✨\n━━━━━━━━━━━━━━\n\n📝  {note or '—'}\n\n📅  {ds(today())}\n\n💪  දිගටම! 🚀"[:1000],
                                    message_thread_id=await group_topic(ctx.bot, uid, title))
         return await m.reply_text(f"✅ {title} එකට දැම්මා")
     uid, D = await ctx_data(update)
