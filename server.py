@@ -834,7 +834,7 @@ def marks_img(title, vals):
 MARKS_GROUP = int(os.environ.get("MARKS_GROUP_ID", "0") or 0) or GROUP
 
 def tag(r, n):
-    return f"{r.get('year') or n}({r.get('round') or n})"[:12]
+    return f"{r.get('year') or r.get('name') or n} R{r.get('round') or n}"[:14]
 
 async def _sync_marks(bot, uid, limit=8):
     """Keeps, per paper, its charts then one analysis text, in order. Returns True if more are waiting."""
@@ -880,7 +880,7 @@ async def _sync_marks(bot, uid, limit=8):
                         t = st["t"][name]
                         msg = await (bot.send_message(MARKS_GROUP, sig, message_thread_id=t) if part == "text" else bot.send_photo(MARKS_GROUP, marks_img(short, vals, tags), caption=cap, message_thread_id=t))
                         had = [msg.message_id]; sent += 1
-                        if part == "text":
+                        if part == "text" and paper == "Past Papers":
                             try: await bot.pin_chat_message(MARKS_GROUP, msg.message_id, disable_notification=True)
                             except Exception as e: log.warning("pin: %s", e)
                     st["m"][label] = [had[0], sig]; await _db_put(uid, {key: st})
@@ -891,6 +891,9 @@ async def _sync_marks(bot, uid, limit=8):
 _db_put = db_put
 async def db_put(uid, patch):
     res = await _db_put(uid, patch)
+    if GROUP and uid in OWNERS and "ach" in patch:
+        try: await post_achievements((await get_bot_app()).bot, uid, patch["ach"] or [])
+        except Exception as e: log.warning("achievements: %s", e)
     if GROUP and uid in OWNERS and any(not k.startswith("_") for k in patch):
         try: await post_progress((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("progress: %s", e)
@@ -962,7 +965,8 @@ async def upsert_text(bot, st, key, chat, thread, text):
         except Exception as e: log.warning("summary edit: %s", e)
     mid = (await bot.send_message(chat, text, message_thread_id=thread)).message_id
     st[key] = [mid, text]
-    try: await bot.pin_chat_message(chat, mid, disable_notification=True)
+    try:
+        if key.endswith(("final", "records")): await bot.pin_chat_message(chat, mid, disable_notification=True)
     except Exception as e: log.warning("pin: %s", e)
 
 def nums(rows, part):
@@ -1082,10 +1086,11 @@ def marks_img(label, vals, tags=()):
         _cover(im, dr, (x0, 208, x1, 230), t[:18], 19)
     last = vals[-31:]
     _plot(dr, [(118 + i * 36.37, 689 - max(0, min(v, 100)) * 3.43) for i, v in enumerate(last)], last, 17)
+    dr.rectangle((106, 703, 1225, 744), fill=im.getpixel((1225, 747)))
     for i, g in enumerate(list(tags)[-31:]):
         t = Image.new("RGBA", (96, 18), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (95, 9), g, 13, INK, anchor="rm")
         t = t.rotate(90, expand=True); x = int(118 + i * 36.37)
-        dr.rectangle((x - 16, 705, x + 16, 742), fill=im.getpixel((x + 18, 744))); im.paste(t, (x - 9, 697), t)
+        im.paste(t, (x - 9, 697), t)
     _txt(dr, (640, 805), f"Average {sum(vals) / max(len(vals), 1):.1f}  ·  Best {max(vals, default=0):g}  ·  Latest {(vals or [0])[-1]:g}  ·  {len(vals)} papers", 30, INK)
     return _tpl_jpg(im)
 
@@ -1172,6 +1177,8 @@ async def cmd_chart(update, ctx):
 
 # ============================================================ Z-score estimate
 Z_SUBJ = ("Combined Maths", "Physics", "Chemistry")
+# Fitted estimates from 2025 grade distributions (haritools.com). Not official DoE figures.
+Z_DEF = {"Combined Maths": [45.4, 20.5], "Physics": [44.8, 18.9], "Chemistry": [46.5, 20.1]}
 
 def z_mark(D, subj, year):
     def last(key):
@@ -1184,11 +1191,11 @@ def z_mark(D, subj, year):
 def z_messages(D, z, year):
     zs, out = [], {}
     for s in Z_SUBJ:
-        x, st = z_mark(D, s, year), z["stats"].get(f"{s}|{year}")
+        x, st = z_mark(D, s, year), z["stats"].get(f"{s}|{year}") or Z_DEF[s]
         st = st if st and len(st) == 2 and st[0] is not None and st[1] else None
         v = (x - st[0]) / st[1] if x is not None and st else None; zs.append(v)
         why = "marks නෑ" if x is None else "mean / SD නෑ (/zstat)"
-        out[s] = f"📘 {s} · {year}\n━━━━━━━━━━━━\n" + (f"📝 Mark: {x:g}\n📊 Mean {st[0]:g} · SD {st[1]:g}\n🎯 Z ≈ {v:.4f}\n⚠️ ESTIMATE (ඔයා දුන් mean/SD)" if v is not None else f"⏳ ගණන් කරන්න බෑ: {why}")
+        out[s] = f"📘 {s} · {year}\n━━━━━━━━━━━━\n" + (f"📝 Mark: {x:g}\n📊 Mean {st[0]:g} · SD {st[1]:g}\n🎯 Z ≈ {v:.4f}\n⚠️ ESTIMATE (default = 2025 fitted, official නෙවෙයි)" if v is not None else f"⏳ ගණන් කරන්න බෑ: {why}")
     total = sum(zs) / 3 if all(v is not None for v in zs) else None
     off = z.get("official"); use = off if off is not None else total
     lines = [f"🏁 Final Z · {year}", "━━━━━━━━━━━━", f"🧮 Estimate: {total:.4f}" if total is not None else "🧮 Estimate: විෂය 3ම සම්පූර්ණ නෑ", f"🪪 Official (ඔයා දැම්ම): {off:.4f}" if off is not None else "🪪 Official: /z 1.2345", "", "🎓 Badulla cut-off 2025/2026 (පසුගිය වසරේ):"]
@@ -1214,7 +1221,7 @@ def year_table(D, stats, subj):
     years = sorted({str(r.get("year")) for k in keys for r in ((D.get(MK) or {}).get(k) or {}).get("Past Papers", []) if r.get("year")})
     out = []
     for y in years:
-        x, st = z_mark(D, subj, y), stats.get(f"{subj}|{y}")
+        x, st = z_mark(D, subj, y), stats.get(f"{subj}|{y}") or Z_DEF[subj]
         if x is not None: out.append(f"• {y}: {x:g}" + (f" → Z {(x - st[0]) / st[1]:.4f}" if st and st[0] is not None and st[1] else " (mean/SD නෑ)"))
     return "\n\n📅 අවුරුදු අනුව\n" + "\n".join(out) if out else ""
 
@@ -1226,7 +1233,7 @@ def class_z(D, stats):
             for paper, rows in ((D.get(MK) or {}).get(k) or {}).items():
                 v = nums(rows, "final")
                 if paper == "Past Papers" or not v: continue
-                st = stats.get(f"C|{k}|{paper}")
+                st = stats.get(f"C|{k}|{paper}") or Z_DEF["Combined Maths" if k in ("Pure", "Applied") else k]
                 if st and st[0] is not None and st[1]:
                     zs.append((v[-1] - st[0]) / st[1]); lines.append(f"{ICON[k]} {paper}: {v[-1]:g} → Z {zs[-1]:.4f}")
                 else: lines.append(f"{ICON[k]} {paper}: {v[-1]:g} (mean/SD නෑ)")
@@ -1305,6 +1312,26 @@ async def on_extra(update, ctx):
     else: await {"analyse": cmd_analyse, "z": cmd_z, "months": cmd_months, "month": cmd_month, "papers": cmd_papers, "day": cmd_day}[c](update, ctx)
     from telegram.ext import ApplicationHandlerStop
     raise ApplicationHandlerStop
+
+async def group_topic(bot, uid, title):
+    t = (await db_load(uid)).get("_topics") or {}
+    if title not in t:
+        t[title] = (await bot.create_forum_topic(GROUP, title)).message_thread_id
+        await _db_put(uid, {"_topics": t})
+    return t[title]
+
+async def post_achievements(bot, uid, items):
+    sent = (await db_load(uid)).get("_ach_sent") or []
+    for a in items:
+        k = f"{a.get('d')}|{a.get('t')}"
+        if k in sent: continue
+        await bot.send_message(GROUP, f"{a.get('e', '🏅')} {a.get('t')}\n📅 {a.get('d')}\n🎉 නියමයි!", message_thread_id=await group_topic(bot, uid, "🏆 Achievements"))
+        sent.append(k); await _db_put(uid, {"_ach_sent": sent})
+
+async def post_checkin(bot, uid, D):
+    log_ = (D.get("hlog") or {}).get(ds(today())) or []
+    body = "\n".join(f"{'✅' if h[0] in log_ else '⬜'} {h[1]}" for h in habs(D))
+    await bot.send_message(GROUP, f"🗓 {ds(today())} · Daily Check-in\n\n{body}"[:4000], message_thread_id=await group_topic(bot, uid, "✅ Daily Check-in"))
 
 async def on_photo(update, ctx):
     uid, D = await ctx_data(update)
@@ -1486,7 +1513,7 @@ async def cron(request: Request, t: str = "am"):
         msg = "🌅 සුබ උදෑසනක්! අද quote එක 👇\n<tg-spoiler>✨ අද පොඩි පියවරක් හරි ඉස්සරහට.</tg-spoiler>" if t == "am" else "🌙 Task photo එක දාලා /day යවන්න.\n\n" + day_text(D)
         await bot_app.bot.send_message(uid, msg, parse_mode="HTML")
         if t == "pm" and GROUP:
-            try: await post_progress(bot_app.bot, uid)
+            try: await post_progress(bot_app.bot, uid); await post_checkin(bot_app.bot, uid, D)
             except Exception as e: log.warning("progress: %s", e)
     return {"ok": True}
 
