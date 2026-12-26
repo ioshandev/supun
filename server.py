@@ -70,6 +70,13 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("z", cmd_z))
     bot.add_handler(CommandHandler("resetmarks", cmd_resetmarks))
     bot.add_handler(CommandHandler("zclass", cmd_zclass))
+    bot.add_handler(CommandHandler("plan", cmd_book))
+    bot.add_handler(CommandHandler("sleep", cmd_book))
+    bot.add_handler(CommandHandler("win", cmd_book))
+    bot.add_handler(CommandHandler("wgoal", cmd_book))
+    bot.add_handler(CommandHandler("doubt", cmd_book))
+    bot.add_handler(CommandHandler("formula", cmd_book))
+    bot.add_handler(CommandHandler("mistake", cmd_book))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -654,6 +661,7 @@ async def show(q, text, kb):
         if "not modified" not in str(e).lower(): log.warning(e)
 
 async def on_text(update, ctx):
+    if update.effective_message.chat.type != "private": return
     uid, D = await ctx_data(update)
     if not uid: return
     text = (update.effective_message.text or "").strip(); chat = update.effective_chat.id
@@ -834,7 +842,7 @@ def marks_img(title, vals):
 MARKS_GROUP = int(os.environ.get("MARKS_GROUP_ID", "0") or 0) or GROUP
 
 def tag(r, n):
-    return f"{r.get('year') or r.get('name') or n} R{r.get('round') or n}"[:14]
+    return f"{r.get('year') or r.get('name') or n} R{r.get('round') or n}"[:26]
 
 async def _sync_marks(bot, uid, limit=8):
     """Keeps, per paper, its charts then one analysis text, in order. Returns True if more are waiting."""
@@ -891,6 +899,9 @@ async def _sync_marks(bot, uid, limit=8):
 _db_put = db_put
 async def db_put(uid, patch):
     res = await _db_put(uid, patch)
+    if GROUP and uid in OWNERS and "book" in patch:
+        try: await post_book((await get_bot_app()).bot, uid, patch["book"] or [])
+        except Exception as e: log.warning("book: %s", e)
     if GROUP and uid in OWNERS and "ach" in patch:
         try: await post_achievements((await get_bot_app()).bot, uid, patch["ach"] or [])
         except Exception as e: log.warning("achievements: %s", e)
@@ -909,7 +920,7 @@ async def cmd_analyse(update, ctx):
     uid, D = await ctx_data(update)
     if uid not in OWNERS or not GROUP: return
     try:
-        more = await sync_marks(ctx.bot, uid); await sync_z(ctx.bot, uid); await update.effective_message.reply_text("⏳ තව charts තියෙනවා. විනාඩියකින් ආයෙ /analyse යවන්න" if more else "✅ Marks analysis update වුණා")
+        more = await sync_marks(ctx.bot, uid); await sync_z(ctx.bot, uid); await boards(ctx.bot, uid); await update.effective_message.reply_text("⏳ තව charts තියෙනවා. විනාඩියකින් ආයෙ /analyse යවන්න" if more else "✅ Marks analysis update වුණා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
 
@@ -985,7 +996,7 @@ async def sync_marks(bot, uid, limit=8):
     finally: await _db_put(uid, {"_lk": 0})
 
 def summary_text(title, papers):
-    lines, every, parts = [f"📌 {title} · Summary", "━━━━━━━━━━━━"], [], {}
+    lines, every, parts = [f"✦ 📌 {title} ✦", "━━━━━━━━━━━━━━"], [], {}
     for paper, rows in papers:
         v = nums(rows, "final")
         for p in ("mcq", "seq", "essay", "partA", "partB"): parts.setdefault(p, []).extend(nums(rows, p))
@@ -1086,29 +1097,21 @@ def marks_img(label, vals, tags=()):
         _cover(im, dr, (x0, 208, x1, 230), t[:18], 19)
     last = vals[-31:]
     _plot(dr, [(118 + i * 36.37, 689 - max(0, min(v, 100)) * 3.43) for i, v in enumerate(last)], last, 17)
-    dr.rectangle((106, 703, 1225, 744), fill=im.getpixel((1225, 747)))
+    big = Image.new("RGB", (1280, 1060), im.getpixel((1270, 845))); big.paste(im.crop((0, 0, 1280, 705)), (0, 0)); im = big; dr = ImageDraw.Draw(im)
+    dr.rounded_rectangle((28, 700, 1252, 980), 34, fill=(250, 248, 255))
     for i, g in enumerate(list(tags)[-31:]):
-        t = Image.new("RGBA", (96, 18), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (95, 9), g, 13, INK, anchor="rm")
-        t = t.rotate(90, expand=True); x = int(118 + i * 36.37)
-        im.paste(t, (x - 9, 697), t)
-    _txt(dr, (640, 805), f"Average {sum(vals) / max(len(vals), 1):.1f}  ·  Best {max(vals, default=0):g}  ·  Latest {(vals or [0])[-1]:g}  ·  {len(vals)} papers", 30, INK)
+        t = Image.new("RGBA", (255, 26), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (253, 13), g, 19, INK, anchor="rm")
+        t = t.rotate(90, expand=True); im.paste(t, (int(118 + i * 36.37) - 13, 710), t)
+    _txt(dr, (640, 1020), f"Average {sum(vals) / max(len(vals), 1):.1f}  ·  Best {max(vals, default=0):g}  ·  Latest {(vals or [0])[-1]:g}  ·  {len(vals)} papers", 30, INK)
     return _tpl_jpg(im)
 
+def bar10(v): return "▰" * round(v / 10) + "▱" * (10 - round(v / 10))
+
 def marks_cap(label, vals):
-    avg = sum(vals) / len(vals); diff = vals[-1] - vals[-2] if len(vals) > 1 else 0
-    trend = "📈 ඉහළට" if diff > 0 else "📉 පහළට" if diff < 0 else "➖ එහෙමමයි"
-    return (f"📘 {label}\n━━━━━━━━━━━━\n🆕 අලුත්ම: {vals[-1]:g}\n🏆 හොඳම: {max(vals):g}\n📊 Average: {avg:.1f}\n"
-            f"📝 Papers: {len(vals)}\n{trend} ({diff:+g})\n🎯 Target 95 ට තව {max(0, 95 - vals[-1]):g}\n\n💪 දිගටම කරමු!")
-
-MK_START = {"Physics": {"DU Paper": [], "SR Paper": [], "Past Papers": []}, "Chemistry": {"CD Paper": [], "Past Papers": []},
-            "Pure": {"RD Paper": [], "Aja Paper": [], "Past Papers": []}, "Applied": {"Aja Paper": [], "RD Paper": [], "Past Papers": []}}
-MARK_HELP = ("✍️ Marks දාන්න:\n/mark physics past mcq=40 year=2026\n/mark chemistry cd 72\n/mark pure rd parta=60 partb=55\n"
-             "/papers - paper නම්\n/addpaper physics Samitha")
-
-def find_name(q, names):
-    q = q.lower().replace("_", " ")
-    hit = [n for n in names if n.lower() == q] or [n for n in names if n.lower().startswith(q)]
-    return hit[0] if len(hit) == 1 else None
+    avg = sum(vals) / len(vals); d = vals[-1] - vals[-2] if len(vals) > 1 else 0
+    mood = "🔥 සුපිරි!" if vals[-1] >= 75 else "💪 හොඳයි, තව ටිකක්!" if vals[-1] >= 55 else "🌱 නවතින්න එපා!"
+    return (f"✦ 📘 {label} ✦\n━━━━━━━━━━━━━━\n🆕 අලුත්ම ➜ {vals[-1]:g}\n{bar10(vals[-1])}\n\n🏆 හොඳම ➜ {max(vals):g}\n📊 Average ➜ {avg:.1f}\n"
+            f"📝 Papers ➜ {len(vals)}\n{'📈' if d > 0 else '📉' if d < 0 else '➖'} වෙනස ➜ {d:+g}\n🎯 95ට තව ➜ {max(0, 95 - vals[-1]):g}\n━━━━━━━━━━━━━━\n{mood}")
 
 async def cmd_mark(update, ctx):
     uid, D = await ctx_data(update); say = update.effective_message.reply_text
@@ -1302,7 +1305,8 @@ async def cmd_resetmarks(update, ctx):
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
 
-NEW_CMDS = [("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("zclass", "Class paper mean / SD"), ("mark", "✍️ Marks දාන්න"),
+NEW_CMDS = [("mistake", "❌ වැරැද්දක් ලියන්න"), ("formula", "📖 Formula"), ("doubt", "❓ Doubt"), ("wgoal", "🎯 සතියේ goal"), ("win", "🌟 Small win"), ("sleep", "😴 නින්ද"), ("plan", "🌅 හෙට plan"),
+            ("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("zclass", "Class paper mean / SD"), ("mark", "✍️ Marks දාන්න"),
             ("papers", "📝 Paper නම්"), ("addpaper", "➕ අලුත් paper"), ("chart", "Paper chart"), ("months", "📅 මාස charts"),
             ("month", "📊 Progress"), ("day", "📤 අද report"), ("resetmarks", "♻️ Marks reset")]
 
@@ -1333,10 +1337,72 @@ async def post_checkin(bot, uid, D):
     body = "\n".join(f"{'✅' if h[0] in log_ else '⬜'} {h[1]}" for h in habs(D))
     await bot.send_message(GROUP, f"🗓 {ds(today())} · Daily Check-in\n\n{body}"[:4000], message_thread_id=await group_topic(bot, uid, "✅ Daily Check-in"))
 
+BOOK = {"mistake": "❌ Mistake Book", "formula": "📖 Formula Bank", "doubt": "❓ Doubts", "wgoal": "🎯 Weekly Goals",
+        "win": "🌟 Small Wins", "sleep": "😴 Sleep & Health", "plan": "🌅 Tomorrow Plan"}
+
+async def post_book(bot, uid, items):
+    sent = (await db_load(uid)).get("_book_sent") or []
+    for a in items:
+        if a.get("id") in sent or a.get("k") not in BOOK: continue
+        t = BOOK[a["k"]]
+        await bot.send_message(GROUP, f"✦ {t} ✦\n━━━━━━━━━━━━━━\n📝 {a.get('t')}\n\n📅 {a.get('d')}"[:4000], message_thread_id=await group_topic(bot, uid, t))
+        sent.append(a.get("id")); await _db_put(uid, {"_book_sent": sent[-500:]})
+
+async def cmd_book(update, ctx):
+    uid, D = await ctx_data(update); m = update.effective_message
+    if uid not in OWNERS or not GROUP: return
+    k = m.text.split()[0][1:].split("@")[0]; text = " ".join(ctx.args)
+    if not text: return await m.reply_text(f"✍️ /{k} ඔයාගේ සටහන")
+    items = (D.get("book") or []) + [{"id": f"{m.chat_id}-{m.message_id}", "k": k, "t": text[:800], "d": ds(today())}]
+    await db_put(uid, {"book": items}); await m.reply_text(f"✅ {BOOK[k]} එකට දැම්මා")
+
+async def boards(bot, uid):
+    D = await db_load(uid); st = D.get("_boards") or {}
+    best, weak = ["✦ 🏆 Best Marks ✦", "━━━━━━━━━━━━━━"], ["✦ 📉 Weak Areas ✦", "━━━━━━━━━━━━━━"]; lows = []
+    for subj, series in (D.get(MK) or {}).items():
+        for paper, rows in series.items():
+            v = nums(rows, "final")
+            if v: best.append(f"{ICON.get(subj, '📘')} {subj} · {paper} ➜ {max(v):g}")
+            for p in ("final", "mcq", "seq", "essay", "partA", "partB"):
+                x = nums(rows, p)
+                if x: lows.append((sum(x) / len(x), f"{ICON.get(subj, '📘')} {subj} · {paper} · {p.upper()}"))
+    weak += [f"🔸 {n} ➜ avg {a:.1f}" for a, n in sorted(lows)[:6]] + ["", "💪 මේ සතියේ මේවාට මුල් තැන!"]
+    for title, lines in (("🏆 Best Marks", best), ("📉 Weak Areas", weak)):
+        k = f"{MARKS_GROUP}{title}"
+        if k not in st:
+            st[k] = (await bot.create_forum_topic(MARKS_GROUP, title)).message_thread_id; await _db_put(uid, {"_boards": st})
+        await upsert_text(bot, st.setdefault("m", {}), k + "final", MARKS_GROUP, st[k], "\n".join(lines)[:4000]); await _db_put(uid, {"_boards": st})
+
 async def on_photo(update, ctx):
+    m = update.effective_message
+    if m.chat.type != "private": return
+    word = (m.caption or "").split()
+    k = word[0][1:].lower() if word and word[0].startswith("/") else ""
+    if k in BOOK or k == "ach":
+        uid, _ = await ctx_data(update)
+        if uid not in OWNERS or not GROUP: return
+        title = BOOK.get(k, "🏆 Achievements")
+        note = " ".join(word[1:])
+        await ctx.bot.copy_message(GROUP, m.chat_id, m.message_id, caption=f"✦ {title} ✦\n📝 {note}\n📅 {ds(today())}"[:1000],
+                                   message_thread_id=await group_topic(ctx.bot, uid, title))
+        return await m.reply_text(f"✅ {title} එකට දැම්මා")
     uid, D = await ctx_data(update)
     if not uid: return
     m = update.effective_message
+    words = (m.caption or "").split(maxsplit=1)
+    k = words[0][1:].split("@")[0].lower() if words and words[0].startswith("/") else ""
+    if k and GROUP and uid in OWNERS:
+        title = "🏆 Achievements" if k in ("ach", "achievement") else BOOK.get(k)
+        if not title:
+            return await m.reply_text("⚠️ Photo එක upload වුණේ නෑ. Caption: /mistake /formula /doubt /wgoal /win /sleep /plan /ach")
+        note = words[1][:700] if len(words) > 1 else ""
+        try:
+            await ctx.bot.copy_message(GROUP, m.chat_id, m.message_id, message_thread_id=await group_topic(ctx.bot, uid, title),
+                                       caption=f"✦ {title} ✦\n━━━━━━━━━━━━━━\n📝 {esc(note)}\n📅 {ds(today())}", parse_mode="HTML")
+            await m.reply_text(f"✅ {title} එකට දැම්මා")
+        except Exception as e:
+            log.exception(e); await m.reply_text(f"⚠️ Upload වුණේ නෑ: {e}")
+        return
     if GROUP and uid in OWNERS and not (m.caption or "").lower().startswith("ai"):
         try:
             await post_day_photo(ctx.bot, uid, D, m)
