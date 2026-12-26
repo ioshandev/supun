@@ -1164,5 +1164,6 @@ const item=(label,el,fn)=>{const b=document.createElement('button');b.textConten
 item('🏆 Achievements',pa);item('📒 Comeback Book',pb,draw);
 document.addEventListener('click',e=>{if(e.target.closest('[data-go],[data-ov]'))pa.hidden=pb.hidden=true},true)})();</script>
 <style>.zs{margin-top:10px;padding:12px 14px;border-radius:20px;font-size:.92rem}.zs i{font-size:1.3rem}.zs em{font-size:1.15rem}.zs u{height:6px;margin:8px 0}.zt{text-align:center;border:0}.zt b{display:block;font-size:2rem;color:var(--ac)}#zc .tabs{margin:10px 0;display:flex;gap:6px;overflow-x:auto}.ov{padding:14px 12px 110px}.ov>.pghd{margin-bottom:12px}#zc h3{font-size:1rem}</style>
+<style>.ov:not([hidden])>*,.ov:not([hidden]) #zc>*{animation:up .4s ease both}@keyframes up{from{opacity:0;transform:translateY(16px)}}</style>
 </body>
 </html>

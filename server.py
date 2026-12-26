@@ -760,8 +760,9 @@ async def month_topic(bot, uid):
     return tid
 
 def day_text(D):
-    return (f"📊 <b>{ds(today())} report</b>\n⏱️ {study_on(D, today()):.1f}h\n"
-            f"✅ Habits {round(day_pct(D, ds(today())) * 100)}%\n🔥 Streak {streak(D)}")
+    h = study_on(D, today())
+    return (f"✨ <b>{ds(today())} · DAY REPORT</b> ✨\n━━━━━━━━━━━━━━\n\n⏱️  පැය ➜ <b>{h:.1f}</b> / 15\n{bar10(min(h / 15 * 100, 100))}\n\n"
+            f"✅  Habits ➜ <b>{round(day_pct(D, ds(today())) * 100)}%</b>\n\n🔥  Streak ➜ <b>{streak(D)}</b>\n━━━━━━━━━━━━━━\n💪 දිගටම යමු! 🚀")
 
 async def cmd_day(update, ctx):
     uid, D = await ctx_data(update)
@@ -858,7 +859,8 @@ async def _sync_marks(bot, uid, limit=8):
         try: await bot.delete_message(MARKS_GROUP, x[0])
         except Exception as e: log.warning("old marks post: %s", e)
     if old: await _db_put(uid, {f"_an3{MARKS_GROUP}": {}, f"_ana{MARKS_GROUP}": {}, key: st})
-    sent = 0
+    await follow_renames(bot, uid, D, st, key)
+    sent = 0; t0 = datetime.now().timestamp()
     for n in (f"{a} {k}" for a in ("Physics", "Chemistry", "Maths") for k in ("Past Papers",)):
         if limit and n not in st["t"]:
             st["t"][n] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + n)).message_thread_id
@@ -878,7 +880,8 @@ async def _sync_marks(bot, uid, limit=8):
                     sig = str([part, vals, tags])
                 had = st["m"].get(label)
                 if had and had[1] == sig: continue
-                if not had and sent >= limit:
+                if not had and not vals and part not in ("final", "text"): continue
+                if not had and (sent >= limit or datetime.now().timestamp() - t0 > 40):
                     if limit: return True
                     continue  # web saves only edit existing posts
                 if name not in st["t"]:
@@ -898,7 +901,11 @@ async def _sync_marks(bot, uid, limit=8):
                             except Exception as e: log.warning("pin: %s", e)
                     st["m"][label] = [had[0], sig]; await _db_put(uid, {key: st})
                 except Exception as e:
-                    log.warning("marks %s: %s", label, e); return True
+                    if "not modified" in str(e).lower():
+                        st["m"][label] = [had[0], sig]; await _db_put(uid, {key: st}); continue
+                    log.warning("marks %s: %s", label, e); MARKS_ERR[:] = [f"{label}: {e}"]
+                    if "retry" in str(e).lower() or "flood" in str(e).lower(): return True
+                    continue
     return False
 
 _db_put = db_put
@@ -921,18 +928,61 @@ async def db_put(uid, patch):
         except Exception as e: log.warning("marks analysis: %s", e)
     return res
 
-async def cmd_analyse(update, ctx):
-    uid, D = await ctx_data(update)
-    if uid not in OWNERS or not GROUP: return
+MARKS_ERR = []
+
+async def follow_renames(bot, uid, D, st, key):
+    """A renamed paper keeps its topic: rename it instead of creating a second one."""
+    for subj, series in (D.get(MK) or {}).items():
+        pre = f"{ICON.get(subj, '📘')} {SUBJ.get(subj, subj)} "
+        now = [pre + p for p in series if p != "Past Papers"]
+        for old, new in zip([k for k in st["t"] if k.startswith(pre) and k not in now], [n for n in now if n not in st["t"]]):
+            try: await bot.edit_forum_topic(MARKS_GROUP, st["t"][old], name="📈 " + new)
+            except Exception as e: log.warning("rename topic: %s", e)
+            st["t"][new] = st["t"].pop(old)
+            a, b = f"{SUBJ.get(subj, subj)} · {old[len(pre):]} · ", f"{SUBJ.get(subj, subj)} · {new[len(pre):]} · "
+            for lab in [x for x in st["m"] if x.startswith(a)]: st["m"][b + lab[len(a):]] = [st["m"].pop(lab)[0], None]
+            await _db_put(uid, {key: st})
+
+async def marks_index(bot, uid):
+    D = await db_load(uid); topics = dict((D.get(f"_an4{MARKS_GROUP}") or {}).get("t", {}))
+    z = (D.get("_z") or {}).get(f"z{MARKS_GROUP}") or {}
+    extra = {n: t for n, t in (("🎯 Past Paper Z", z.get("t")), ("🏫 Class Paper Z", z.get("ct"))) if t}
+    for k, v in (D.get("_boards") or {}).items():
+        if k != "m" and k.startswith(str(MARKS_GROUP)): extra[k[len(str(MARKS_GROUP)):]] = v
+    base = "https://t.me/c/" + str(MARKS_GROUP).removeprefix("-100")
+    link = lambda n, t: f"   ▸ <a href='{base}/{t}'>{esc(n)}</a>"
+    lines = ["🧭 <b>MARKS INDEX</b>", "නම ඔබුවම topic එකට යනවා 👇"]
+    for head, word in (("⚛️ PHYSICS", "Physics"), ("🧪 CHEMISTRY", "Chemistry"), ("📐 COMBINED MATHS", "Maths")):
+        found = sorted((n for n in topics if word in n), key=lambda n: (not n.endswith("Past Papers"), n))
+        lines += ["", "━━━━━━━━━━━━━━", f"<b>{head}</b>"] + [link(n, topics[n]) for n in found]
+    lines += ["", "━━━━━━━━━━━━━━", "<b>📊 SUMMARY</b>"] + [link(n, t) for n, t in extra.items()]
+    text = "\n".join(lines)[:4000]; st = D.get("_idx") or {}
+    if "t" not in st:
+        st["t"] = (await bot.create_forum_topic(MARKS_GROUP, "🧭 INDEX")).message_thread_id; await _db_put(uid, {"_idx": st})
     try:
-        more = await sync_marks(ctx.bot, uid); await sync_z(ctx.bot, uid); await boards(ctx.bot, uid); await update.effective_message.reply_text("⏳ තව charts තියෙනවා. විනාඩියකින් ආයෙ /analyse යවන්න" if more else "✅ Marks analysis update වුණා")
+        if st.get("m"): await bot.edit_message_text(text, chat_id=MARKS_GROUP, message_id=st["m"], parse_mode="HTML")
+        else:
+            st["m"] = (await bot.send_message(MARKS_GROUP, text, message_thread_id=st["t"], parse_mode="HTML")).message_id
+            await _db_put(uid, {"_idx": st}); await bot.pin_chat_message(MARKS_GROUP, st["m"], disable_notification=True)
+    except Exception as e: log.warning("index: %s", e)
+
+async def cmd_analyse(update, ctx):
+    uid, D = await ctx_data(update); say = update.effective_message.reply_text
+    if uid not in OWNERS or not MARKS_GROUP: return
+    MARKS_ERR.clear()
+    try:
+        more = await sync_marks(ctx.bot, uid)
+        if not more: await sync_z(ctx.bot, uid); await boards(ctx.bot, uid)
+        await marks_index(ctx.bot, uid)
+        err = f"\n\n⚠️ {MARKS_ERR[0][:200]}" if MARKS_ERR else ""
+        await say(("⏳ තව ටිකක් තියෙනවා. විනාඩි 1කින් /analyse" if more else "✅ ඔක්කොම update වුණා!\n🧭 INDEX topic එක බලන්න") + err)
     except Exception as e:
-        log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
+        log.exception(e); await say(f"⚠️ {e}")
 
 def month_text(D, ym):
     y, m = map(int, ym.split("-")); d = date(y, m, 1); hrs = []
     while d.month == m and d <= today(): hrs.append(study_on(D, d)); d += timedelta(1)
-    out = [f"🗓 {ym}: {sum(hrs):.1f}h · දවසකට avg {sum(hrs) / max(len(hrs), 1):.1f}h · පාඩම් කළ දවස් {sum(h > 0 for h in hrs)}"]
+    out = [f"🗓️ {ym} · MONTH\n━━━━━━━━━━━━━━\n⏱️ මුළු පැය ➜ {sum(hrs):.1f}h\n📊 දවසකට ➜ {sum(hrs) / max(len(hrs), 1):.1f}h\n📚 පාඩම් කළ දවස් ➜ {sum(h > 0 for h in hrs)}\n━━━━━━━━━━━━━━"]
     for subj, series in (D.get(MK) or {}).items():
         v = []
         for rows in series.values():
@@ -992,7 +1042,7 @@ def nums(rows, part):
         except Exception: pass
     return out
 
-async def sync_marks(bot, uid, limit=8):
+async def sync_marks(bot, uid, limit=18):
     """One sync at a time, so parallel requests cannot create duplicate topics or posts."""
     now = datetime.now().timestamp()
     if now - ((await db_load(uid)).get("_lk") or 0) < 45: return True
