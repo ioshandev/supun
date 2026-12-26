@@ -65,6 +65,9 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("addpaper", cmd_addpaper))
     bot.add_handler(CommandHandler("papers", cmd_papers))
     bot.add_handler(CommandHandler("mark", cmd_mark))
+    bot.add_handler(CommandHandler("zstat", cmd_zstat))
+    bot.add_handler(CommandHandler("z", cmd_z))
+    bot.add_handler(CommandHandler("resetmarks", cmd_resetmarks))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -829,7 +832,7 @@ MARKS_GROUP = int(os.environ.get("MARKS_GROUP_ID", "0") or 0) or GROUP
 def tag(r, n):
     return f"{r.get('year') or n}({r.get('round') or n})"[:12]
 
-async def sync_marks(bot, uid, limit=8):
+async def _sync_marks(bot, uid, limit=8):
     """Keeps, per paper, its charts then one analysis text, in order. Returns True if more are waiting."""
     from telegram import InputMediaPhoto
     D = await db_load(uid); key = f"_an3{MARKS_GROUP}"; old = D.get(f"_ana{MARKS_GROUP}") or {}
@@ -839,6 +842,10 @@ async def sync_marks(bot, uid, limit=8):
         except Exception as e: log.warning("old marks post: %s", e)
     if old: await _db_put(uid, {f"_ana{MARKS_GROUP}": {}})
     sent = 0
+    for n in (f"{a} {k}" for a in ("Physics", "Chemistry", "Maths") for k in ("Class Papers", "Past Papers")):
+        if limit and n not in st["t"]:
+            st["t"][n] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + n)).message_thread_id
+            await _db_put(uid, {key: st})
     for subj, series in (D.get(MK) or {}).items():
         base = "Maths" if subj in ("Pure", "Applied") else SUBJ.get(subj, subj)
         for paper, rows in series.items():
@@ -854,9 +861,12 @@ async def sync_marks(bot, uid, limit=8):
                     sig = str([part, vals, tags])
                 had = st["m"].get(label)
                 if had and had[1] == sig: continue
-                if not had and sent >= limit: return True
+                if not had and sent >= limit:
+                    if limit: return True
+                    continue  # web saves only edit existing posts
                 if name not in st["t"]:
                     st["t"][name] = (await bot.create_forum_topic(MARKS_GROUP, "📈 " + name)).message_thread_id
+                    await _db_put(uid, {key: st})  # remember the topic even if a send fails
                 short = f"{SUBJ.get(subj, subj)} · {paper} · {part.upper()}"
                 cap = marks_cap(short, vals) if vals else f"📘 {short}\n━━━━━━━━━━━━\n⏳ තාම marks නෑ"
                 try:
@@ -879,7 +889,8 @@ async def db_put(uid, patch):
         except Exception as e: log.warning("progress: %s", e)
     if MARKS_GROUP and uid in OWNERS and MK in patch:
         try:
-            b = (await get_bot_app()).bot; await sync_marks(b, uid)
+            b = (await get_bot_app()).bot; await sync_marks(b, uid, 0)
+            if (await db_load(uid)).get("_z"): await sync_z(b, uid)
         except Exception as e: log.warning("marks analysis: %s", e)
     return res
 
@@ -887,13 +898,6 @@ async def cmd_analyse(update, ctx):
     uid, D = await ctx_data(update)
     if uid not in OWNERS or not GROUP: return
     try:
-        st = (await db_load(uid)).get(f"_ana{MARKS_GROUP}") or {"t": {}, "m": {}}
-        for subj in ("Physics", "Chemistry", "Maths"):
-            for kind in ("Class Papers", "Past Papers"):
-                n = f"{subj} {kind}"
-                if n not in st["t"]:
-                    st["t"][n] = (await ctx.bot.create_forum_topic(MARKS_GROUP, "📈 " + n)).message_thread_id
-                    await _db_put(uid, {f"_ana{MARKS_GROUP}": st})
         more = await sync_marks(ctx.bot, uid); await update.effective_message.reply_text("⏳ තව charts තියෙනවා. විනාඩියකින් ආයෙ /analyse යවන්න" if more else "✅ Marks analysis update වුණා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
@@ -960,6 +964,14 @@ def nums(rows, part):
         except Exception: pass
     return out
 
+async def sync_marks(bot, uid, limit=8):
+    """One sync at a time, so parallel requests cannot create duplicate topics or posts."""
+    now = datetime.now().timestamp()
+    if now - ((await db_load(uid)).get("_lk") or 0) < 45: return True
+    await _db_put(uid, {"_lk": now})
+    try: return await _sync_marks(bot, uid, limit)
+    finally: await _db_put(uid, {"_lk": 0})
+
 def summary_text(title, papers):
     lines, every, parts = [f"📌 {title} · Summary", "━━━━━━━━━━━━"], [], {}
     for paper, rows in papers:
@@ -988,7 +1000,9 @@ def records_text(D):
 async def post_progress(bot, uid, ym=None):
     from telegram import InputMediaPhoto
     D = await db_load(uid); st = D.get("_prog") or {}
-    if "t" not in st: st["t"] = (await bot.create_forum_topic(GROUP, "📊 Progress")).message_thread_id
+    if "t" not in st:
+        st["t"] = (await bot.create_forum_topic(GROUP, "📊 Progress")).message_thread_id
+        await _db_put(uid, {"_prog": st})
     if ym:
         await bot.send_photo(GROUP, month_img(D, ym), caption=month_text(D, ym), message_thread_id=st["t"])
     else:
@@ -1147,6 +1161,78 @@ async def cmd_chart(update, ctx):
             if vals and q and q in f"{subj} {paper}".lower():
                 await update.effective_message.reply_photo(marks_img(f"{subj} · {paper}", vals)); found += 1
     if not found: await update.effective_message.reply_text("උදා: /chart cd  හෝ  /chart physics")
+
+# ============================================================ Z-score estimate
+Z_SUBJ = ("Combined Maths", "Physics", "Chemistry")
+
+def z_mark(D, subj, year):
+    def last(key):
+        rows = [r for r in ((D.get(MK) or {}).get(key) or {}).get("Past Papers", []) if str(r.get("year")) == year]
+        v = nums(rows, "final"); return v[-1] if v else None
+    if subj == "Combined Maths":
+        a, b = last("Pure"), last("Applied"); return None if a is None or b is None else (a + b) / 2
+    return last(subj)
+
+def z_messages(D, z, year):
+    zs, out = [], {}
+    for s in Z_SUBJ:
+        x, st = z_mark(D, s, year), z["stats"].get(f"{s}|{year}")
+        v = (x - st[0]) / st[1] if x is not None and st else None; zs.append(v)
+        why = "marks නෑ" if x is None else "mean / SD නෑ (/zstat)"
+        out[s] = f"📘 {s} · {year}\n━━━━━━━━━━━━\n" + (f"📝 Mark: {x:g}\n📊 Mean {st[0]:g} · SD {st[1]:g}\n🎯 Z ≈ {v:.4f}\n⚠️ ESTIMATE (ඔයා දුන් mean/SD)" if v is not None else f"⏳ ගණන් කරන්න බෑ: {why}")
+    total = sum(zs) / 3 if all(v is not None for v in zs) else None
+    off = z.get("official"); use = off if off is not None else total
+    lines = [f"🏁 Final Z · {year}", "━━━━━━━━━━━━", f"🧮 Estimate: {total:.4f}" if total is not None else "🧮 Estimate: විෂය 3ම සම්පූර්ණ නෑ", f"🪪 Official (ඔයා දැම්ම): {off:.4f}" if off is not None else "🪪 Official: /z 1.2345", "", "🎓 Badulla cut-off 2025/2026 (පසුගිය වසරේ):"]
+    with open(os.path.join(HERE, "static", "z", "data", "cutoffs.json"), encoding="utf-8") as f: cut = json.load(f)
+    i = cut["districts"].index("Badulla")
+    for course, uni, short in (("ARTIFICIAL INTELLIGENCE", "University of Moratuwa", "Moratuwa AI"), ("ENGINEERING", "University of Moratuwa", "Moratuwa Eng"), ("ENGINEERING", "University of Peradeniya", "Pera Eng"), ("INFORMATION TECHNOLOGY (IT)", "University of Moratuwa", "Moratuwa IT")):
+        c = next(r[3][i] for r in cut["rows"] if r[0] == course and r[1] == uni)
+        lines.append(f"• {short}: {c:.4f}" + ("" if use is None else f" ({use - c:+.4f}) {'✅' if use >= c else '🔻'}"))
+    out["final"] = "\n".join(lines) + "\n\nℹ️ Admission guarantee එකක් නෙවෙයි."
+    return out
+
+async def sync_z(bot, uid, year=None):
+    D = await db_load(uid); z = D.get("_z") or {"stats": {}}
+    year = year or z.get("year") or str(today().year); z["year"] = year
+    key = f"z{MARKS_GROUP}"; box = z.setdefault(key, {"m": {}})
+    if "t" not in box:
+        box["t"] = (await bot.create_forum_topic(MARKS_GROUP, "🎯 Z-Score")).message_thread_id; await _db_put(uid, {"_z": z})
+    for name, text in z_messages(D, z, year).items():
+        await upsert_text(bot, box["m"], f"{year}|{name}", MARKS_GROUP, box["t"], text)
+        await _db_put(uid, {"_z": z})
+
+async def z_save(update, ctx, change, year=None):
+    uid, D = await ctx_data(update)
+    z = D.get("_z") or {"stats": {}}; change(z); await _db_put(uid, {"_z": z})
+    try:
+        await sync_z(ctx.bot, uid, year); await update.effective_message.reply_text("✅ 🎯 Z-Score topic එක update වුණා")
+    except Exception as e:
+        log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
+
+async def cmd_zstat(update, ctx):
+    uid, _ = await ctx_data(update)
+    if uid not in OWNERS or not MARKS_GROUP: return
+    try:
+        s, year, mean, sd = ctx.args; subj = next(n for n in Z_SUBJ if n.lower().startswith(s.lower()) or (s.lower().startswith("math") and n.startswith("Combined")))
+        mean, sd, _y = float(mean), float(sd), int(year); assert 0 <= mean <= 100 and 0 < sd <= 100
+    except Exception: return await update.effective_message.reply_text("උදා: /zstat physics 2024 45.5 15.2  (subject year mean SD)")
+    await z_save(update, ctx, lambda z: z["stats"].update({f"{subj}|{year}": [mean, sd]}), year)
+
+async def cmd_z(update, ctx):
+    uid, _ = await ctx_data(update)
+    if uid not in OWNERS or not MARKS_GROUP: return
+    try:
+        v = float(ctx.args[0]) if ctx.args else None; assert v is None or -5 < v < 5
+    except Exception: return await update.effective_message.reply_text("උදා: /z 1.5432")
+    await z_save(update, ctx, lambda z: v is not None and z.update(official=v))
+
+async def cmd_resetmarks(update, ctx):
+    uid, _ = await ctx_data(update)
+    if uid not in OWNERS: return
+    await _db_put(uid, {f"_an3{MARKS_GROUP}": {}, f"_ana{MARKS_GROUP}": {}})
+    z = (await db_load(uid)).get("_z")
+    if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
+    await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
 
 async def on_photo(update, ctx):
     uid, D = await ctx_data(update)
@@ -1355,3 +1441,7 @@ async def ai_api(request: Request):
     prompt = str((await request.json()).get("prompt", ""))[:8000]
     try: return {"text": await llm("", [{"role": "user", "content": prompt}], max_tokens=1000)}
     except Exception as e: log.warning("AI error %s", e); raise HTTPException(502, "ai error")
+
+
+from fastapi.staticfiles import StaticFiles
+app.mount("/z", StaticFiles(directory=os.path.join(HERE, "static", "z"), html=True), name="z")

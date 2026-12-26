@@ -1083,13 +1083,18 @@ if(r.final===null)return;d[s][p].push(r);store.set(MK,d);setTimeout(()=>location
 const colour=k=>col[k]||(col[k]=mc[k]||C[Object.keys(col).length%C.length]);
 function day(d){const o={},x=((sdb[d.getFullYear()+'-'+d.getMonth()]||{})[d.getDate()])||{};for(const t of Object.values(x))for(const[k,v]of Object.entries(t))o[k]=(o[k]||0)+(+v||0);return o}
 const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);let sel=null,mo=0;
-const bar=(label,o,max,i)=>`<div data-b="${i}"><span>${sum(o).toFixed(1)}</span><span class="st1" style="height:${sum(o)/max*130}px">${Object.entries(o).map(([k,v])=>`<span style="height:${v/max*130}px;background:${colour(k)}"></span>`).join('')}</span>${label}</div>`;
+const plot=(labels,list,max,click,every)=>{const top=Math.ceil(max/4)*4,W=320,step=(W-30)/list.length,y=v=>150-v/top*135;
+let g='';for(let t=0;t<=4;t++){const v=top*t/4;g+=`<line x1="28" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line,#8884)"/><text x="23" y="${y(v)+3}" text-anchor="end">${+v.toFixed(1)}h</text>`}
+list.forEach((o,i)=>{const x=30+i*step;let base=0;for(const[k,v]of Object.entries(o)){g+=`<rect x="${x+step*.15}" y="${y(base+v)}" width="${step*.7}" height="${v/top*135}" rx="1.5" fill="${colour(k)}"/>`;base+=v}
+if(every(i))g+=`<text x="${x+step/2}" y="164" text-anchor="middle">${labels[i]}</text>`;if(base&&list.length<10)g+=`<text x="${x+step/2}" y="${y(base)-4}" text-anchor="middle">${+base.toFixed(1)}</text>`;
+if(click)g+=`<rect data-b="${i}" x="${x}" y="10" width="${step}" height="160" fill="transparent" style="cursor:pointer"/>`});
+return `<svg viewBox="0 0 ${W} 170" style="width:100%;height:auto;font-size:9px;fill:currentColor;margin-top:8px">${g}</svg>`};
 const box=document.createElement('div');box.id='shx';
 function draw(){const n=new Date(),wk=[0,1,2,3,4,5,6].map(i=>{const d=new Date(n);d.setDate(d.getDate()-(n.getDay()+6)%7+i);return d}),w=wk.map(day),wm=Math.max(8,...w.map(sum));
 const m=new Date(n.getFullYear(),n.getMonth()+mo,1),len=new Date(m.getFullYear(),m.getMonth()+1,0).getDate(),md=Array.from({length:len},(_,i)=>day(new Date(m.getFullYear(),m.getMonth(),i+1))),mx=Math.max(8,...md.map(sum)),tot={},d=sel&&day(sel);
 md.forEach(o=>Object.entries(o).forEach(([k,v])=>tot[k]=(tot[k]||0)+v));
 const keys=t=>Object.entries(t).map(([k,v])=>`<p style="color:${colour(k)}">● ${esc(k)} — ${+v.toFixed(1)}h</p>`).join('')||'<p>log කරලා නෑ</p>';
-box.innerHTML=`<div class="stc"><h3>📚 මේ සතියේ study hours</h3><div class="bs">${w.map((o,i)=>bar('MTWTFSS'[i],o,wm,i)).join('')}</div>${sel?`<p><b>${sel.toDateString()} · ${sum(d).toFixed(1)}h</b></p>${keys(d)}`:''}</div><br><div class="stc"><div class="mh"><button data-mo="-1">‹</button><b>${m.toLocaleString('en',{month:'long',year:'numeric'})} · ${sum(tot).toFixed(1)}h</b><button data-mo="1">›</button></div><div class="bs sc">${md.map((o,i)=>bar(i+1,o,mx,-1)).join('')}</div>${keys(tot)}</div>`;
+box.innerHTML=`<div class="stc"><h3>📚 මේ සතියේ study hours</h3>${plot([...'MTWTFSS'],w,wm,true,()=>true)}${sel?`<p><b>${sel.toDateString()} · ${sum(d).toFixed(1)}h</b></p>${keys(d)}`:''}</div><br><div class="stc"><div class="mh"><button data-mo="-1">‹</button><b>${m.toLocaleString('en',{month:'long',year:'numeric'})} · ${sum(tot).toFixed(1)}h</b><button data-mo="1">›</button></div>${plot(md.map((_,i)=>i+1),md,mx,false,i=>i===0||(i+1)%5===0)}${keys(tot)}</div>`;
 box.wk=wk;const pr=$i('prg'),an=home.querySelector('.cls');if(an&&box.parentElement!==home){an.after(box);if(pr)box.after(pr)}}
 home.addEventListener('click',e=>{const b=e.target.closest('[data-b]'),y=e.target.closest('.dys span');const a=e.target.closest('[data-mo]');if(a)mo=Math.min(0,mo+ +a.dataset.mo);else if(b&&b.dataset.b>=0){const x=box.wk[b.dataset.b];sel=sel&&+sel===+x?null:x}else if(y)sel=box.wk[[...y.parentElement.children].indexOf(y)];else return;draw();if(y)box.scrollIntoView({behavior:'smooth'})});
 new MutationObserver(()=>{if(box.parentElement!==home&&home.querySelector('.cls'))draw()}).observe(home,{childList:true});draw();
@@ -1106,5 +1111,6 @@ let add=false;for(const p of Object.values(pdb))if(p.papers)for(const y of['2022
 @media(min-width:900px){#home{display:flex!important;align-items:stretch!important;width:100%}#home>*{width:100%}body>section{max-width:900px!important;width:100%;margin-inline:auto}}
 body>section.cur{animation:in .35s ease}@keyframes in{from{opacity:0;transform:translateY(14px)}}button{transition:transform .15s,background .25s}button:active{transform:scale(.95)}</style>
 <script>(()=>{const hide=()=>document.querySelectorAll('#hero h3').forEach(x=>{if(x.textContent.includes('සති progress'))x.parentElement.style.setProperty('display','none','important')});hide();addEventListener('focus',hide);setTimeout(hide,800)})();</script>
+<script>(()=>{const m=document.getElementById('more');if(!m)return;const b=document.createElement('button');b.textContent='🎯 Z-Score';b.onclick=e=>{e.stopPropagation();location.href='/z/'};m.prepend(b)})();</script>
 </body>
 </html>
