@@ -1356,6 +1356,7 @@ async def cmd_resetmarks(update, ctx):
     uid, _ = await ctx_data(update)
     if uid not in OWNERS: return
     await _db_put(uid, {f"_an4{MARKS_GROUP}": {}, f"_an3{MARKS_GROUP}": {}, f"_ana{MARKS_GROUP}": {}})
+    await _db_put(uid, {"_idx": {}, "_boards": {}, "_lk": 0})
     z = (await db_load(uid)).get("_z")
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
