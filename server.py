@@ -60,6 +60,7 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("analyse", cmd_analyse))
     bot.add_handler(CommandHandler("month", cmd_month))
     bot.add_handler(CommandHandler("chart", cmd_chart))
+    bot.add_handler(__import__("telegram.ext").ext.CallbackQueryHandler(on_extra, pattern="^x:"), group=-1)
     bot.add_handler(__import__("telegram.ext").ext.CallbackQueryHandler(on_month, pattern="^mm:"), group=-1)
     bot.add_handler(CommandHandler("months", cmd_months))
     bot.add_handler(CommandHandler("addpaper", cmd_addpaper))
@@ -80,7 +81,7 @@ async def get_bot_app() -> Application:
         await BOT_APP.initialize()
         await BOT_APP.start()
         try:
-            await BOT_APP.bot.set_my_commands([BotCommand(c_, d_) for c_, d_ in (
+            await BOT_APP.bot.set_my_commands([BotCommand(*x) for x in NEW_CMDS] + [BotCommand(c_, d_) for c_, d_ in (
                 ("menu", "🏠 Main menu + countdown"), ("today", "📋 Today summary"), ("habits", "✅ Daily habits"), ("study", "📚 Study log"), ("focus", "⏱️ Focus timer"),
                 ("report", "📊 Weekly report"), ("level", "🏆 Level & badges"), ("revise", "🔁 Revise mistakes"), ("notes", "📒 Notes"), ("quote", "💬 Motivation"),
                 ("quiz", "🧪 AI quiz"), ("ai", "🤖 Ask AI"), ("settings", "⚙️ Settings"), ("help", "📖 All commands"))])
@@ -352,7 +353,9 @@ def menu_kb():
              ("📋 Today", "today"), ("📊 Report", "report"), ("🏆 Level", "stats"), ("🔁 Revise", "revise"), ("📒 Notes", "notes"),
              ("💬 Motivation", "quote"), ("⚙️ Settings", "settings"), ("🤖 AI", "ai")]
     rows = [[B("🌐 Website (Full Dashboard)", web_app=WebAppInfo(PUBLIC + "/"))]] if PUBLIC else []
-    return M(rows + grid([B(l, callback_data="go:" + p) for l, p in items]))
+    extra = [("📈 Marks Analyse", "analyse"), ("🎯 Z-Score", "z"), ("📅 මාස Charts", "months"), ("📊 Progress", "month"),
+             ("📝 Paper නම්", "papers"), ("📤 අද Report", "day"), ("✍️ Marks දාන්න", "markhelp")]
+    return M(rows + grid([B(l, callback_data="go:" + p) for l, p in items]) + grid([B(l, callback_data="x:" + c) for l, c in extra]))
 
 BOTTOM = {"📋 Today": "today", "✅ Habits": "habits", "📚 Study": "study", "⏱️ Focus": "focus", "📊 Report": "report",
           "🏆 Level": "stats", "🤖 AI": "ai", "💬 Motivation": "quote"}
@@ -887,10 +890,11 @@ async def db_put(uid, patch):
     if GROUP and uid in OWNERS and any(not k.startswith("_") for k in patch):
         try: await post_progress((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("progress: %s", e)
-    if MARKS_GROUP and uid in OWNERS and MK in patch:
+    if MARKS_GROUP and uid in OWNERS and (MK in patch or "zcalc" in patch):
         try:
             b = (await get_bot_app()).bot; await sync_marks(b, uid, 0)
-            if (await db_load(uid)).get("_z"): await sync_z(b, uid)
+            D2 = await db_load(uid)
+            if D2.get("_z") or D2.get("zcalc"): await sync_z(b, uid)
         except Exception as e: log.warning("marks analysis: %s", e)
     return res
 
@@ -898,7 +902,7 @@ async def cmd_analyse(update, ctx):
     uid, D = await ctx_data(update)
     if uid not in OWNERS or not GROUP: return
     try:
-        more = await sync_marks(ctx.bot, uid); await update.effective_message.reply_text("⏳ තව charts තියෙනවා. විනාඩියකින් ආයෙ /analyse යවන්න" if more else "✅ Marks analysis update වුණා")
+        more = await sync_marks(ctx.bot, uid); await sync_z(ctx.bot, uid); await update.effective_message.reply_text("⏳ තව charts තියෙනවා. විනාඩියකින් ආයෙ /analyse යවන්න" if more else "✅ Marks analysis update වුණා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
 
@@ -1167,7 +1171,7 @@ Z_SUBJ = ("Combined Maths", "Physics", "Chemistry")
 
 def z_mark(D, subj, year):
     def last(key):
-        rows = [r for r in ((D.get(MK) or {}).get(key) or {}).get("Past Papers", []) if str(r.get("year")) == year]
+        rows = [r for r in ((D.get(MK) or {}).get(key) or {}).get("Past Papers", []) if str(r.get("year")) == year or year in str(r.get("name", ""))]
         v = nums(rows, "final"); return v[-1] if v else None
     if subj == "Combined Maths":
         a, b = last("Pure"), last("Applied"); return None if a is None or b is None else (a + b) / 2
@@ -1177,6 +1181,7 @@ def z_messages(D, z, year):
     zs, out = [], {}
     for s in Z_SUBJ:
         x, st = z_mark(D, s, year), z["stats"].get(f"{s}|{year}")
+        st = st if st and len(st) == 2 and st[0] is not None and st[1] else None
         v = (x - st[0]) / st[1] if x is not None and st else None; zs.append(v)
         why = "marks නෑ" if x is None else "mean / SD නෑ (/zstat)"
         out[s] = f"📘 {s} · {year}\n━━━━━━━━━━━━\n" + (f"📝 Mark: {x:g}\n📊 Mean {st[0]:g} · SD {st[1]:g}\n🎯 Z ≈ {v:.4f}\n⚠️ ESTIMATE (ඔයා දුන් mean/SD)" if v is not None else f"⏳ ගණන් කරන්න බෑ: {why}")
@@ -1192,18 +1197,22 @@ def z_messages(D, z, year):
     return out
 
 async def sync_z(bot, uid, year=None):
-    D = await db_load(uid); z = D.get("_z") or {"stats": {}}
-    year = year or z.get("year") or str(today().year); z["year"] = year
-    key = f"z{MARKS_GROUP}"; box = z.setdefault(key, {"m": {}})
+    D = await db_load(uid); z = D.get("_z") or {}; data = D.get("zcalc") or {}
+    year = str(year or data.get("year") or today().year)
+    merged = {"stats": {**z.get("stats", {}), **data.get("stats", {})}, "official": data.get("official", z.get("official"))}
+    box = z.setdefault(f"z{MARKS_GROUP}", {"m": {}})
     if "t" not in box:
-        box["t"] = (await bot.create_forum_topic(MARKS_GROUP, "🎯 Z-Score")).message_thread_id; await _db_put(uid, {"_z": z})
-    for name, text in z_messages(D, z, year).items():
+        box["t"] = (await bot.create_forum_topic(MARKS_GROUP, "🎯 Z-Score")).message_thread_id
+        await _db_put(uid, {"_z": z})
+    for name, text in z_messages(D, merged, year).items():
         await upsert_text(bot, box["m"], f"{year}|{name}", MARKS_GROUP, box["t"], text)
         await _db_put(uid, {"_z": z})
 
 async def z_save(update, ctx, change, year=None):
     uid, D = await ctx_data(update)
-    z = D.get("_z") or {"stats": {}}; change(z); await _db_put(uid, {"_z": z})
+    z = D.get("zcalc") or {}; z.setdefault("stats", {}); change(z)
+    if year: z["year"] = year
+    await _db_put(uid, {"zcalc": z})
     try:
         await sync_z(ctx.bot, uid, year); await update.effective_message.reply_text("✅ 🎯 Z-Score topic එක update වුණා")
     except Exception as e:
@@ -1233,6 +1242,17 @@ async def cmd_resetmarks(update, ctx):
     z = (await db_load(uid)).get("_z")
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
+
+NEW_CMDS = [("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("mark", "✍️ Marks දාන්න"),
+            ("papers", "📝 Paper නම්"), ("addpaper", "➕ අලුත් paper"), ("chart", "Paper chart"), ("months", "📅 මාස charts"),
+            ("month", "📊 Progress"), ("day", "📤 අද report"), ("resetmarks", "♻️ Marks reset")]
+
+async def on_extra(update, ctx):
+    q = update.callback_query; await q.answer(); c = q.data[2:]; ctx.args = []
+    if c == "markhelp": await q.message.reply_text(MARK_HELP + "\n\n🎯 /zstat physics 2024 MEAN SD\n/z OFFICIAL_Z")
+    else: await {"analyse": cmd_analyse, "z": cmd_z, "months": cmd_months, "month": cmd_month, "papers": cmd_papers, "day": cmd_day}[c](update, ctx)
+    from telegram.ext import ApplicationHandlerStop
+    raise ApplicationHandlerStop
 
 async def on_photo(update, ctx):
     uid, D = await ctx_data(update)
