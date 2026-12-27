@@ -4,6 +4,7 @@ Storage: Supabase (table app_data). Hosting: Vercel.
 ENV: BOT_TOKEN, SUPABASE_URL, SUPABASE_KEY (service_role), PUBLIC_URL (https://xxx.vercel.app)
 optional: BOT_TZ (Asia/Colombo), GEMINI_API_KEY (+GEMINI_MODEL) or ANTHROPIC_API_KEY, OWNER_IDS (comma separated telegram ids)
 """
+import re
 import os, io, re, json, hmac, hashlib, html, uuid, random, logging, base64, math, time as _t
 from contextlib import asynccontextmanager
 from datetime import datetime, date, time, timedelta
@@ -78,6 +79,7 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("formula", cmd_book))
     bot.add_handler(CommandHandler("mistake", cmd_book))
     bot.add_handler(CommandHandler("setup", cmd_setup))
+    bot.add_handler(CommandHandler("refresh", cmd_refresh))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -996,7 +998,7 @@ def month_text(D, ym):
     return "\n".join(out)
 
 def week_hours():
-    start = today() - timedelta((today().weekday() + 1) % 7)
+    start = today() - timedelta(today().weekday())
     return [start + timedelta(n) for n in range(7)]
 
 def weekly_img(D):  # plots onto the OmegaVX template
@@ -1095,14 +1097,14 @@ async def post_progress(bot, uid, ym=None):
             old = st.get(name)
             if old and old[0] == period:
                 if old[2] == sig: continue
-                try: await bot.edit_message_media(InputMediaPhoto(img(), caption=cap[:1000]), chat_id=GROUP, message_id=old[1])
+                try: await bot.edit_message_media(InputMediaPhoto(img(), caption=cap[:1000]), chat_id=GROUP, message_id=old[1], reply_markup=refresh_kb())
                 except Exception as e:
                     if "not modified" in str(e).lower(): continue
                     log.warning("progress edit: %s", e)
-                    sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"]); st[name] = [period, sent.message_id, sig]; continue
+                    sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"], reply_markup=refresh_kb()); st[name] = [period, sent.message_id, sig]; continue
                 st[name] = [period, old[1], sig]
             else:
-                sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"])
+                sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"], reply_markup=refresh_kb())
                 st[name] = [period, sent.message_id, sig]
     if not ym: await upsert_text(bot, st, "records", GROUP, st["t"], records_text(D))
     await _db_put(uid, {"_prog": st})
@@ -1314,11 +1316,15 @@ def class_z(D, stats):
     out["final"] = "🏁 Class Papers · Final Z\n━━━━━━━━━━━━\n" + (f"🧮 {sum(every) / 3:.4f} (estimate)" if len(every) == 3 else "⏳ විෂය 3ටම mean/SD සහ marks ඕන\n/zclass physics samitha MEAN SD")
     return out
 
+def yr(r):
+    m = re.search(r"(?:19|20)\d\d", f"{r.get('year') or ''} {r.get('name') or ''}")
+    return m.group(0) if m else ""
+
 def z_rounds(D, stats):
     R = {}
     for k, series in (D.get(MK) or {}).items():
         for n, r in enumerate(series.get("Past Papers", []), 1):
-            v, y = nums([r], "final"), str(r.get("year") or "")
+            v, y = nums([r], "final"), yr(r)
             if v and y: R.setdefault(str(r.get("round") or 1), {}).setdefault(y, {})[k] = v[0]
     out = {}
     for rd, years in sorted(R.items()):
@@ -1401,10 +1407,40 @@ NEW_CMDS = [("setup", "📂 Topics ඔක්කොම හදන්න"), ("mista
             ("papers", "📝 Paper නම්"), ("addpaper", "➕ අලුත් paper"), ("chart", "Paper chart"), ("months", "📅 මාස charts"),
             ("month", "📊 Progress"), ("day", "📤 අද report"), ("resetmarks", "♻️ Marks reset")]
 
+def refresh_kb():
+    from telegram import InlineKeyboardButton as Bt, InlineKeyboardMarkup as K
+    return K([[Bt("🔄 Refresh", callback_data="x:refresh")]])
+
+async def cmd_refresh(update, ctx):
+    uid, D = await ctx_data(update); say = update.effective_message.reply_text
+    if uid not in OWNERS or not GROUP: return
+    st = D.get("_prog") or {}
+    for k in ("week", "month"):
+        if st.get(k): st[k][2] = None
+    await _db_put(uid, {"_prog": st})
+    try: await post_progress(ctx.bot, uid)
+    except Exception as e: return await say(f"⚠️ {e}")
+    D = await db_load(uid)
+    await say(f"🔄 Update වුණා\nCloud එකේ මේ සතියේ පැය ➜ {sum(study_on(D, d) for d in week_hours()):.1f}h")
+
+async def repair_group(bot, uid):
+    """Probe every saved comeback-group topic with a silent message and forget the deleted ones."""
+    async def dead(tid):
+        try: m = await bot.send_message(GROUP, "·", message_thread_id=tid, disable_notification=True)
+        except Exception as e: return "thread not found" in str(e).lower()
+        await bot.delete_message(GROUP, m.message_id); return False
+    D = await db_load(uid); patch = {}; topics = D.get("_topics") or {}
+    for n in list(topics):
+        if await dead(topics[n]): topics.pop(n); patch["_topics"] = topics
+    if (D.get("_prog") or {}).get("t") and await dead(D["_prog"]["t"]): patch["_prog"] = {}
+    key = "_topic_" + ds(today())[:7]
+    if D.get(key) and await dead(D[key]): patch[key] = 0
+    if patch: await _db_put(uid, patch)
+
 async def on_extra(update, ctx):
     q = update.callback_query; await q.answer(); c = q.data[2:]; ctx.args = []
     if c == "markhelp": await q.message.reply_text(MARK_HELP + "\n\n🎯 /zstat physics 2024 MEAN SD\n/z OFFICIAL_Z")
-    else: await {"analyse": cmd_analyse, "z": cmd_z, "months": cmd_months, "month": cmd_month, "papers": cmd_papers, "day": cmd_day}[c](update, ctx)
+    else: await {"refresh": cmd_refresh, "analyse": cmd_analyse, "z": cmd_z, "months": cmd_months, "month": cmd_month, "papers": cmd_papers, "day": cmd_day}[c](update, ctx)
     from telegram.ext import ApplicationHandlerStop
     raise ApplicationHandlerStop
 
@@ -1456,7 +1492,11 @@ async def cmd_setup(update, ctx):
         await month_topic(ctx.bot, uid); await post_progress(ctx.bot, uid)
         await m.reply_text(f"✅ අලුත් topics {made}ක් හැදුවා. Marks group එකේ ඒවාට /analyse යවන්න.")
     except Exception as e:
-        log.exception(e); await m.reply_text(f"⚠️ {e}\nවිනාඩියකින් ආයෙ /setup යවන්න.")
+        log.exception(e)
+        if "thread not found" in str(e).lower() and not ctx.args:
+            await repair_group(ctx.bot, uid); ctx.args = ["again"]
+            return await cmd_setup(update, ctx)
+        await m.reply_text(f"⚠️ {e}\nවිනාඩියකින් ආයෙ /setup යවන්න.")
 
 async def cmd_book(update, ctx):
     uid, D = await ctx_data(update); m = update.effective_message
