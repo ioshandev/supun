@@ -911,6 +911,9 @@ async def _sync_marks(bot, uid, limit=8):
 _db_put = db_put
 async def db_put(uid, patch):
     res = await _db_put(uid, patch)
+    if GROUP and uid in OWNERS and "hlog" in patch:
+        try: await sync_checkin((await get_bot_app()).bot, uid)
+        except Exception as e: log.warning("checkin: %s", e)
     if GROUP and uid in OWNERS and "book" in patch:
         try: await post_book((await get_bot_app()).bot, uid, patch["book"] or [])
         except Exception as e: log.warning("book: %s", e)
@@ -922,7 +925,7 @@ async def db_put(uid, patch):
         except Exception as e: log.warning("progress: %s", e)
     if MARKS_GROUP and uid in OWNERS and (MK in patch or "zcalc" in patch):
         try:
-            b = (await get_bot_app()).bot; await sync_marks(b, uid, 0)
+            b = (await get_bot_app()).bot; await sync_marks(b, uid, 0); await sync_progress(b, uid)
             D2 = await db_load(uid)
             if D2.get("_z") or D2.get("zcalc"): await sync_z(b, uid)
         except Exception as e: log.warning("marks analysis: %s", e)
@@ -971,8 +974,8 @@ async def cmd_analyse(update, ctx):
     if uid not in OWNERS or not MARKS_GROUP: return
     MARKS_ERR.clear()
     try:
-        more = await sync_marks(ctx.bot, uid)
-        if not more: await sync_z(ctx.bot, uid); await boards(ctx.bot, uid)
+        await prune(ctx.bot, uid); more = await sync_marks(ctx.bot, uid)
+        if not more: await sync_z(ctx.bot, uid); await boards(ctx.bot, uid); await sync_progress(ctx.bot, uid)
         await marks_index(ctx.bot, uid)
         err = f"\n\n⚠️ {MARKS_ERR[0][:200]}" if MARKS_ERR else ""
         await say(("⏳ තව ටිකක් තියෙනවා. විනාඩි 1කින් /analyse" if more else "✅ ඔක්කොම update වුණා!\n🧭 INDEX topic එක බලන්න") + err)
@@ -1094,7 +1097,9 @@ async def post_progress(bot, uid, ym=None):
                 if old[2] == sig: continue
                 try: await bot.edit_message_media(InputMediaPhoto(img(), caption=cap[:1000]), chat_id=GROUP, message_id=old[1])
                 except Exception as e:
-                    log.warning("progress edit: %s", e); continue
+                    if "not modified" in str(e).lower(): continue
+                    log.warning("progress edit: %s", e)
+                    sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"]); st[name] = [period, sent.message_id, sig]; continue
                 st[name] = [period, old[1], sig]
             else:
                 sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"])
@@ -1166,6 +1171,16 @@ def marks_cap(label, vals):
     mood = "🔥 සුපිරි!" if vals[-1] >= 75 else "💪 හොඳයි, තව ටිකක්!" if vals[-1] >= 55 else "🌱 නවතින්න එපා!"
     return (f"✦ 📘 {label} ✦\n━━━━━━━━━━━━━━\n🆕 අලුත්ම ➜ {vals[-1]:g}\n{bar10(vals[-1])}\n\n🏆 හොඳම ➜ {max(vals):g}\n📊 Average ➜ {avg:.1f}\n"
             f"📝 Papers ➜ {len(vals)}\n{'📈' if d > 0 else '📉' if d < 0 else '➖'} වෙනස ➜ {d:+g}\n🎯 95ට තව ➜ {max(0, 95 - vals[-1]):g}\n━━━━━━━━━━━━━━\n{mood}")
+
+MK_START = {"Physics": {"DU Paper": [], "SR Paper": [], "Past Papers": []}, "Chemistry": {"CD Paper": [], "Past Papers": []},
+            "Pure": {"RD Paper": [], "Aja Paper": [], "Past Papers": []}, "Applied": {"Aja Paper": [], "RD Paper": [], "Past Papers": []}}
+MARK_HELP = ("✍️ Marks දාන්න:\n/mark physics past mcq=40 year=2026\n/mark chemistry cd 72\n/mark pure rd parta=60 partb=55\n"
+             "/papers - paper නම්\n/addpaper physics Samitha")
+
+def find_name(q, names):
+    q = q.lower().replace("_", " ")
+    hit = [n for n in names if n.lower() == q] or [n for n in names if n.lower().startswith(q)]
+    return hit[0] if len(hit) == 1 else None
 
 async def cmd_mark(update, ctx):
     uid, D = await ctx_data(update); say = update.effective_message.reply_text
@@ -1299,15 +1314,35 @@ def class_z(D, stats):
     out["final"] = "🏁 Class Papers · Final Z\n━━━━━━━━━━━━\n" + (f"🧮 {sum(every) / 3:.4f} (estimate)" if len(every) == 3 else "⏳ විෂය 3ටම mean/SD සහ marks ඕන\n/zclass physics samitha MEAN SD")
     return out
 
+def z_rounds(D, stats):
+    R = {}
+    for k, series in (D.get(MK) or {}).items():
+        for n, r in enumerate(series.get("Past Papers", []), 1):
+            v, y = nums([r], "final"), str(r.get("year") or "")
+            if v and y: R.setdefault(str(r.get("round") or 1), {}).setdefault(y, {})[k] = v[0]
+    out = {}
+    for rd, years in sorted(R.items()):
+        lines = ["✨ ━━━━━━━━━━━ ✨", f"   🎯 PAST PAPER Z · ROUND {rd}", "✨ ━━━━━━━━━━━ ✨"]
+        for y, m in sorted(years.items()):
+            if "Pure" in m and "Applied" in m: m["Combined Maths"] = (m["Pure"] + m["Applied"]) / 2
+            zs = []; lines += ["", f"📅 {y}", "──────────────"]
+            for subj, ic in zip(Z_SUBJ, ("📐", "⚛️", "🧪")):
+                if subj not in m: lines.append(f"{ic} {subj} ➜ marks නෑ"); continue
+                mean, sd = stats.get(f"{subj}|{y}") or Z_DEF[subj]
+                if mean is None or not sd: mean, sd = Z_DEF[subj]
+                zs.append((m[subj] - mean) / sd); lines.append(f"{ic} {subj}: {m[subj]:g} ➜ Z {zs[-1]:.4f}")
+            lines.append(f"🏁 Final Z ➜ {sum(zs) / 3:.4f}" if len(zs) == 3 else "🏁 විෂය 3ම දැම්මම Final Z එනවා")
+        out[f"R{rd}-final"] = "\n".join(lines + ["", "⚠️ estimate"])[:4000]
+    return out or {"R1-final": "🎯 PAST PAPER Z · ROUND 1\n\n⏳ තාම marks නෑ"}
+
 async def sync_z(bot, uid, year=None):
     D = await db_load(uid); z = D.get("_z") or {}; data = D.get("zcalc") or {}
     ys = [str(r.get("year")) for p in (D.get(MK) or {}).values() for r in p.get("Past Papers", []) if r.get("year")]
-    year = str(year or data.get("year") or max(ys, default=today().year))
+    year = str(year or max(ys, default=today().year))
     merged = {"stats": {**z.get("stats", {}), **data.get("stats", {})}, "official": data.get("official", z.get("official"))}
     box = z.setdefault(f"z{MARKS_GROUP}", {"m": {}})
-    past = z_messages(D, merged, year)
-    for n in Z_SUBJ: past[n] += year_table(D, merged["stats"], n)
-    for tk, mk, title, msgs, pre in (("t", "m", "🎯 Past Paper Z", past, f"{year}|"), ("ct", "c", "🏫 Class Paper Z", class_z(D, merged["stats"]), "")):
+    past = z_rounds(D, merged["stats"])
+    for tk, mk, title, msgs, pre in (("t", "m", "🎯 Past Paper Z", past, ""), ("ct", "c", "🏫 Class Paper Z", class_z(D, merged["stats"]), "")):
         if tk not in box:
             box[tk] = (await bot.create_forum_topic(MARKS_GROUP, title)).message_thread_id
             await _db_put(uid, {"_z": z})
@@ -1388,10 +1423,14 @@ async def post_achievements(bot, uid, items):
         await bot.send_message(GROUP, f"🎉 ━━━━━━━━━━━━ 🎉\n     🏆 ACHIEVEMENT\n🎉 ━━━━━━━━━━━━ 🎉\n\n{a.get('e', '🏅')}  {a.get('t')}\n\n📅  {a.get('d')}\n\n🔥  සුපිරි! දිගටම යමු 🚀", message_thread_id=await group_topic(bot, uid, "🏆 Achievements"))
         sent.append(k); await _db_put(uid, {"_ach_sent": sent})
 
-async def post_checkin(bot, uid, D):
-    log_ = (D.get("hlog") or {}).get(ds(today())) or []
-    body = "\n".join(f"{'✅' if h[0] in log_ else '⬜'} {h[1]}" for h in habs(D))
-    await bot.send_message(GROUP, f"🗓 {ds(today())} · Daily Check-in\n\n{body}"[:4000], message_thread_id=await group_topic(bot, uid, "✅ Daily Check-in"))
+async def post_checkin(bot, uid, D, day=None):
+    day = day or ds(today()); done = (D.get("hlog") or {}).get(day) or []; hs = habs(D)
+    n = sum(h[0] in done for h in hs); pct = round(n / max(len(hs), 1) * 100)
+    text = (f"✨ ━━━━━━━━━━━ ✨\n   ✅ DAILY CHECK-IN\n   📅 {day}\n✨ ━━━━━━━━━━━ ✨\n\n" + "\n".join(f"{'✅' if h[0] in done else '⬜'}  {h[1]}" for h in hs)
+            + f"\n\n{bar10(pct)}  {pct}%\n🎯 {n}/{len(hs)}  {'🔥 සුපිරි!' if pct >= 80 else '💪 හෙට තව හොඳට!'}")[:4000]
+    st = (await db_load(uid)).get("_checkin") or {}
+    await upsert_text(bot, st, day, GROUP, await group_topic(bot, uid, "✅ Daily Check-in"), text)
+    await _db_put(uid, {"_checkin": st})
 
 BOOK = {"mistake": "❌ Mistake Book", "formula": "📖 Formula Bank", "doubt": "❓ Doubts", "wgoal": "🎯 Weekly Goals",
         "win": "🌟 Small Wins", "sleep": "😴 Sleep & Health", "plan": "🌅 Tomorrow Plan"}
@@ -1408,7 +1447,8 @@ async def cmd_setup(update, ctx):
     uid, D = await ctx_data(update); m = update.effective_message
     if uid not in OWNERS or not GROUP: return
     try:
-        have = dict(D.get("_topics") or {}); made = 0
+        await prune(ctx.bot, uid)
+        have = dict((await db_load(uid)).get("_topics") or {}); made = 0
         for title in [*BOOK.values(), "🏆 Achievements", "✅ Daily Check-in"]:
             if title in have: continue
             tid = await group_topic(ctx.bot, uid, title); made += 1
@@ -1442,6 +1482,79 @@ async def boards(bot, uid):
         if k not in st:
             st[k] = (await bot.create_forum_topic(MARKS_GROUP, title)).message_thread_id; await _db_put(uid, {"_boards": st})
         await upsert_text(bot, st.setdefault("m", {}), k + "final", MARKS_GROUP, st[k], "\n".join(lines)[:4000]); await _db_put(uid, {"_boards": st})
+
+# ---------- deleted topics, paper progress, daily check-in
+async def alive(bot, chat, tid):
+    try: await bot.edit_forum_topic(chat, tid)
+    except Exception as e: return not any(x in str(e).lower() for x in ("not found", "topic_id_invalid", "topic_deleted"))
+    return True
+
+async def prune(bot, uid):
+    """Forget topics that were deleted in Telegram so they get created again."""
+    D = await db_load(uid); patch = {}
+    async def dead(chat, tid): return tid and not await alive(bot, chat, tid)
+    for key, v in D.items():
+        if key == f"_an4{MARKS_GROUP}" and v:
+            gone = [n for n, t in v.get("t", {}).items() if await dead(MARKS_GROUP, t)]
+            for n in gone:
+                v["t"].pop(n)
+                for lab in [x for x in v.get("m", {}) if lab_in(x, n)]: v["m"].pop(lab)
+            if gone: patch[key] = v
+        elif key == "_topics" and v:
+            for n in [n for n, t in v.items() if await dead(GROUP, t)]: v.pop(n); patch[key] = v
+        elif key.startswith("_topic_") and await dead(GROUP, v): patch[key] = 0
+        elif key == "_boards" and v:
+            for n in [n for n, t in v.items() if n != "m" and await dead(MARKS_GROUP, t)]: v.pop(n); v.pop("m", None); patch[key] = v
+        elif key in ("_idx", "_mp") and v and await dead(MARKS_GROUP, v.get("t")): patch[key] = {}
+        elif key == "_prog" and v and await dead(GROUP, v.get("t")): patch[key] = {}
+        elif key == "_z" and v:
+            box = v.get(f"z{MARKS_GROUP}") or {}
+            for tk, mk in (("t", "m"), ("ct", "c")):
+                if await dead(MARKS_GROUP, box.get(tk)): box.pop(tk); box.pop(mk, None); patch[key] = v
+    if patch: await _db_put(uid, patch)
+
+def lab_in(label, topic):
+    subj, paper = (label.split(" · ") + [""])[:2]
+    if paper == "Past Papers": return topic.endswith("Past Papers") and ("Maths" if "Maths" in subj else subj) in topic
+    return topic.endswith(f"{subj} {paper}")
+
+def progress_text(D, keys, title, past):
+    lines = [f"✨ ━━━━━━━━━━━ ✨", f"   📈 {title}", "✨ ━━━━━━━━━━━ ✨"]; found = False
+    for k in keys:
+        for paper, rows in ((D.get(MK) or {}).get(k) or {}).items():
+            if (paper == "Past Papers") != past or not nums(rows, "final"): continue
+            found = True; prev = None; months = {}
+            lines += ["", f"{ICON.get(k, '📘')} {SUBJ.get(k, k)}" + ("" if past else f" · {paper}"), "──────────────"]
+            for n, r in list(enumerate(rows, 1))[-12:]:
+                v = nums([r], "final")
+                if not v: continue
+                d = "" if prev is None else f"  {'🟢▲' if v[0] > prev else '🔴▼' if v[0] < prev else '⚪'} {v[0] - prev:+g}"; prev = v[0]
+                lines.append(f"🗓 {r.get('year') or r.get('name') or n} R{r.get('round') or n} ➜ {v[0]:g}{d}")
+                parts = [f"{p.upper()} {nums([r], p)[0]:g}" for p in ("mcq", "seq", "essay", "partA", "partB") if nums([r], p)]
+                if parts: lines.append("      ▸ " + " · ".join(parts))
+                if r.get("date"): months.setdefault(str(r["date"])[:7], []).append(v[0])
+            if months: lines += ["", "📅 මාසෙන් මාසෙ"] + [f"   {m} ➜ {sum(x) / len(x):.1f}" for m, x in sorted(months.items())[-6:]]
+            all_ = nums(rows, "final"); lines += ["", f"🏆 {max(all_):g}   📊 {sum(all_) / len(all_):.1f}   🚀 මුල ඉඳන් {all_[-1] - all_[0]:+g}"]
+    return "\n".join(lines if found else lines + ["", "⏳ තාම marks නෑ"])[:4000]
+
+async def sync_progress(bot, uid):
+    D = await db_load(uid); st = D.get("_mp") or {}
+    if "t" not in st:
+        st = {"t": (await bot.create_forum_topic(MARKS_GROUP, "📈 PROGRESS")).message_thread_id}; await _db_put(uid, {"_mp": st})
+    past_topics = (D.get(f"_an4{MARKS_GROUP}") or {}).get("t", {})
+    for base, keys in (("Physics", ("Physics",)), ("Chemistry", ("Chemistry",)), ("Maths", ("Pure", "Applied"))):
+        past = progress_text(D, keys, f"{base.upper()} · PAST PAPERS", True)
+        targets = [(f"{base}past-final", st["t"], past), (f"{base}class-final", st["t"], progress_text(D, keys, f"{base.upper()} · CLASS PAPERS", False))]
+        tid = past_topics.get(f"{base} Past Papers")
+        if tid: targets.append((f"{base}in{tid}-final", tid, past))
+        for k, thread, text in targets:
+            await upsert_text(bot, st.setdefault("m", {}), k, MARKS_GROUP, thread, text); await _db_put(uid, {"_mp": st})
+
+async def sync_checkin(bot, uid):
+    """Posts past days, and edits a posted day when the dashboard changes it."""
+    D = await db_load(uid); st = D.get("_checkin") or {}; hl = D.get("hlog") or {}
+    days = set(sorted(st)[-14:]) | {ds(today() - timedelta(n)) for n in (1, 2, 3) if hl.get(ds(today() - timedelta(n)))}
+    for d in sorted(days): await post_checkin(bot, uid, D, d)
 
 async def on_photo(update, ctx):
     m = update.effective_message
