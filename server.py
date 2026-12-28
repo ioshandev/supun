@@ -976,6 +976,7 @@ async def marks_index(bot, uid):
         found = sorted((n for n in topics if word in n), key=lambda n: (not n.endswith("Past Papers"), n))
         lines += ["", "━━━━━━━━━━━━━━", f"<b>{head}</b>"] + [link(n, topics[n]) for n in found]
     lines += ["", "━━━━━━━━━━━━━━", "<b>📊 SUMMARY</b>"] + [link(n, t) for n, t in extra.items()]
+    lines += [link(f"📉 Z Chart {k}", v["t"]) for k, v in (D.get("_zc") or {}).items()]
     text = "\n".join(lines)[:4000]; st = D.get("_idx") or {}
     if "t" not in st:
         st["t"] = (await bot.create_forum_topic(MARKS_GROUP, "🧭 INDEX")).message_thread_id; await _db_put(uid, {"_idx": st})
@@ -1099,14 +1100,12 @@ def records_text(D):
 WD = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 def week_caption(D, weeks):
-    cur = weeks[-1]; out = [f"✨ WEEKLY · {ds(today())[:7]} ✨", "━━━━━━━━━━━━━━", ""]
+    cur = weeks[-1]; rows = []
     for n, w in enumerate(weeks, 1):
-        out.append(f"📦 Week {n}  ({w.day}/{w.month} – {(w + timedelta(6)).day}/{(w + timedelta(6)).month})  ➜  {sum(study_on(D, w + timedelta(k)) for k in range(7)):.1f}h")
-    out += ["", f"📍 Week {len(weeks)} · දවසින් දවස", ""]
-    for k, name in enumerate(WD):
-        d = cur + timedelta(k)
-        out.append(f"{'🟢' if d <= today() and study_on(D, d) else '⚪'} {name} ({d.day}/{d.month})  ➜  {study_on(D, d):.1f}h")
-    return "\n".join(out)[:1024]
+        e = w + timedelta(6)
+        rows.append(f"W{n}  {w.day:>2}/{w.month:<2} - {e.day:>2}/{e.month:<2} {sum(study_on(D, w + timedelta(k)) for k in range(7)):5.1f}h")
+    days = [f"{name}  {(cur + timedelta(k)).day:>2}/{(cur + timedelta(k)).month:<2}  {study_on(D, cur + timedelta(k)):5.1f}h" for k, name in enumerate(WD)]
+    return (f"📊 <b>WEEKLY · {ds(today())[:7]}</b>\n\n<b>සති</b>\n<pre>" + "\n".join(rows) + f"</pre>\n<b>Week {len(weeks)}</b>\n<pre>" + "\n".join(days) + "</pre>")
 
 async def post_progress(bot, uid, ym=None):
     from telegram import InputMediaPhoto
@@ -1124,18 +1123,20 @@ async def post_progress(bot, uid, ym=None):
         for n, x in enumerate(weeks):
             old = al["sig"][n] if n < len(al.get("sig", [])) else None
             if old == sig[n] and (n or al.get("cap") == cap): continue
-            try: await bot.edit_message_media(InputMediaPhoto(weekly_img(D, x), caption=cap if n == 0 else None), chat_id=GROUP, message_id=al["ids"][n])
+            try: await bot.edit_message_media(InputMediaPhoto(weekly_img(D, x), caption=cap if n == 0 else None, parse_mode="HTML"), chat_id=GROUP, message_id=al["ids"][n])
             except Exception as e:
                 if "not modified" not in str(e).lower(): log.warning("week album: %s", e); al = {}; break
         if al: al.update(sig=sig, cap=cap)
     else: al = {"old": al.get("ids", []) if al.get("ym") == cur else [], "ym": None}
     if al.get("ym") != cur:  # a new week: send the whole month again, then remove the previous album
-        media = [InputMediaPhoto(weekly_img(D, x), caption=cap if n == 0 else None) for n, x in enumerate(weeks)]
-        sent = await bot.send_media_group(GROUP, media, message_thread_id=st["t"]) if len(media) > 1 else [await bot.send_photo(GROUP, weekly_img(D, weeks[0]), caption=cap, message_thread_id=st["t"])]
-        for mid in al.get("old", []) + ([st["week"][1]] if st.pop("week", None) else []):
+        media = [InputMediaPhoto(weekly_img(D, x), caption=cap if n == 0 else None, parse_mode="HTML") for n, x in enumerate(weeks)]
+        sent = await bot.send_media_group(GROUP, media, message_thread_id=st["t"]) if len(media) > 1 else [await bot.send_photo(GROUP, weekly_img(D, weeks[0]), caption=cap, parse_mode="HTML", message_thread_id=st["t"])]
+        prev = st.pop("week", None)
+        for mid in al.get("old", []) + ([prev[1]] if prev else []):
             try: await bot.delete_message(GROUP, mid)
             except Exception as e: log.warning("old album: %s", e)
         al = {"ym": cur, "ids": [x.message_id for x in sent], "sig": sig, "cap": cap}
+        st["album"] = al; await _db_put(uid, {"_prog": st})  # remember it at once
     st["album"] = al
     mt = month_text(D, cur)[:1024]; old = st.get("month")
     if not (old and old[0] == cur and old[2] == mt):
@@ -1416,6 +1417,65 @@ def z_rounds(D, stats):
     out["ALL-final"] = "\n".join(lines)[:4000]
     return out or {"R1-final": "🎯 PAST PAPER Z · ROUND 1\n\n⏳ තාම marks නෑ"}
 
+def z_series(D, stats, past):
+    M = D.get(MK) or {}; out = {}
+    for label, keys in (("Combined Maths", ("Pure", "Applied")), ("Physics", ("Physics",)), ("Chemistry", ("Chemistry",))):
+        pts = []
+        if past:
+            got = {}
+            for k in keys:
+                for r in (M.get(k) or {}).get("Past Papers", []):
+                    v = nums([r], "final")
+                    if v and yr(r): got.setdefault((yr(r), int(r.get("round") or 1)), {})[k] = v[0]
+            for (y, rd), m in sorted(got.items()):
+                if len(m) < len(keys): continue
+                st = stats.get(f"{label}|{y}")
+                if not st or st[0] is None or not st[1]: st = Z_DEF[label]
+                pts.append((f"{y} R{rd}", (sum(m.values()) / len(m) - st[0]) / st[1]))
+        else:
+            for k in keys:
+                for paper, rows in (M.get(k) or {}).items():
+                    if paper == "Past Papers": continue
+                    st = stats.get(f"C|{k}|{paper}")
+                    if not st or st[0] is None or not st[1]: st = Z_DEF[label]
+                    pts += [(tag(r, n), (nums([r], "final")[0] - st[0]) / st[1]) for n, r in enumerate(rows, 1) if nums([r], "final")]
+        out[label] = pts
+    return out
+
+def z_img(title, pts):
+    im = Image.new("RGB", (1200, 800), (244, 241, 255)); dr = ImageDraw.Draw(im); pur, ink = (100, 40, 220), (25, 10, 75)
+    dr.rounded_rectangle((25, 25, 1175, 775), 36, fill=(255, 255, 255))
+    _txt(dr, (60, 75), f"OmegaVX · {title}", 38, ink, anchor="lm")
+    _txt(dr, (60, 125), f"Latest Z {pts[-1][1]:.3f}   ·   Best {max(z for _, z in pts):.3f}" if pts else "තාම Final marks නෑ", 28, pur, anchor="lm")
+    y = lambda z: 640 - (max(-2.0, min(3.0, z)) + 2) * 92
+    for v in (-2, -1, 0, 1, 2, 3):
+        dr.line([(110, y(v)), (1140, y(v))], fill=(150, 140, 190) if v == 0 else (228, 224, 246), width=2); _txt(dr, (90, y(v)), str(v), 24, ink, anchor="rm")
+    last = pts[-20:]; step = 1000 / max(len(last), 1); xy = [(130 + step * (i + .4), y(z)) for i, (_, z) in enumerate(last)]
+    if len(xy) > 1: dr.line(xy, fill=pur, width=5)
+    for (x, py), (name, z) in zip(xy, last):
+        dr.ellipse((x - 9, py - 9, x + 9, py + 9), fill=pur); _txt(dr, (x, py - 26), f"{z:.2f}", 20, ink)
+        t = Image.new("RGBA", (110, 24), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (109, 12), name[:10], 17, ink, anchor="rm"); t = t.rotate(90, expand=True); im.paste(t, (int(x) - 12, 652), t)
+    b = io.BytesIO(); im.save(b, "JPEG", quality=92); b.seek(0); b.name = "z.jpg"; return b
+
+async def z_charts(bot, uid):
+    from telegram import InputMediaPhoto
+    D = await db_load(uid); st = D.get("_zc") or {}; stats = (D.get("zcalc") or {}).get("stats", {})
+    for past, key, title in ((True, "past", "📉 Z CHART · Past Papers"), (False, "class", "📉 Z CHART · Class Papers")):
+        try:
+            if key not in st:
+                st[key] = {"t": (await bot.create_forum_topic(MARKS_GROUP, title)).message_thread_id}; await _db_put(uid, {"_zc": st})
+            for label, pts in z_series(D, stats, past).items():
+                sig = str([(n, round(z, 3)) for n, z in pts]); had = st[key].get(label)
+                if had and had[1] == sig: continue
+                name = f"{label} · {'Past' if past else 'Class'} Z"
+                cap = f"📉 <b>{name}</b>\n\n" + ("\n".join(f"• {n}  ➜  <b>{z:.3f}</b>" for n, z in pts[-8:]) or "⏳ Final marks දැම්මම එනවා") + "\n\n<i>estimate</i>"
+                if had: await bot.edit_message_media(InputMediaPhoto(z_img(name, pts), caption=cap, parse_mode="HTML"), chat_id=MARKS_GROUP, message_id=had[0])
+                else: had = [(await bot.send_photo(MARKS_GROUP, z_img(name, pts), caption=cap, parse_mode="HTML", message_thread_id=st[key]["t"])).message_id]
+                st[key][label] = [had[0], sig]; await _db_put(uid, {"_zc": st})
+        except Exception as e:
+            log.warning("z chart: %s", e)
+            if "not found" in str(e).lower(): st.pop(key, None); await _db_put(uid, {"_zc": st})
+
 async def sync_z(bot, uid, year=None):
     D = await db_load(uid); z = D.get("_z") or {}; data = D.get("zcalc") or {}
     ys = [str(r.get("year")) for p in (D.get(MK) or {}).values() for r in p.get("Past Papers", []) if r.get("year")]
@@ -1430,6 +1490,7 @@ async def sync_z(bot, uid, year=None):
         for name, text in msgs.items():
             await upsert_text(bot, box.setdefault(mk, {}), pre + name, MARKS_GROUP, box[tk], text[:4000])
             await _db_put(uid, {"_z": z})
+    await z_charts(bot, uid)
 
 async def cmd_zclass(update, ctx):
     uid, D = await ctx_data(update)
@@ -1472,7 +1533,7 @@ async def cmd_resetmarks(update, ctx):
     uid, _ = await ctx_data(update)
     if uid not in OWNERS: return
     await _db_put(uid, {f"_an5{MARKS_GROUP}": {}, f"_an3{MARKS_GROUP}": {}, f"_ana{MARKS_GROUP}": {}})
-    await _db_put(uid, {"_idx": {}, "_boards": {}, "_lk": 0})
+    await _db_put(uid, {"_idx": {}, "_boards": {}, "_lk": 0, "_zc": {}, "_mp": {}})
     z = (await db_load(uid)).get("_z")
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
