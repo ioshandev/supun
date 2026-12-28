@@ -82,6 +82,7 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("refresh", cmd_refresh))
     bot.add_handler(MessageHandler(filters.Document.ALL & filters.CaptionRegex(r"^/v "), cmd_vault))
     bot.add_handler(CommandHandler("v", cmd_vault))
+    bot.add_handler(MessageHandler(filters.Sticker.ALL & filters.ChatType.PRIVATE, on_sticker))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -774,6 +775,7 @@ async def cmd_day(update, ctx):
     if not uid or uid not in OWNERS or not GROUP: return
     try:
         await ctx.bot.send_message(GROUP, day_text(D), parse_mode="HTML", message_thread_id=await month_topic(ctx.bot, uid))
+        await cheer(ctx.bot, uid, GROUP, await month_topic(ctx.bot, uid))
         await update.effective_message.reply_text("✅ Report එක group එකට දැම්මා")
     except Exception as e:
         log.exception(e); await update.effective_message.reply_text(f"⚠️ {e}")
@@ -1009,7 +1011,7 @@ def month_text(D, ym):
                 try: v.append(float(r["final"]))
                 except Exception: pass
         if v: out.append(f"📘 {SUBJ.get(subj, subj)}: {len(v)} papers, avg {sum(v) / len(v):.1f} (all time)")
-    return "\n".join(out)
+    return "\n\n".join(out)
 
 def week_hours():
     start = today() - timedelta(today().weekday())
@@ -1094,33 +1096,55 @@ def records_text(D):
             f"🏆 හොඳම දවස: {best[1]:.1f}h ({ds(best[0])})\n📅 අන්තිම දවස් 7: {this:.1f}h\n"
             f"{'📈' if this >= last else '📉'} කලින් දවස් 7ට වඩා: {this - last:+.1f}h\n📚 අවුරුද්දේ මුළු: {sum(h for _, h in days):.1f}h")
 
+WD = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+def week_caption(D, weeks):
+    cur = weeks[-1]; out = [f"✨ WEEKLY · {ds(today())[:7]} ✨", "━━━━━━━━━━━━━━", ""]
+    for n, w in enumerate(weeks, 1):
+        out.append(f"📦 Week {n}  ({w.day}/{w.month} – {(w + timedelta(6)).day}/{(w + timedelta(6)).month})  ➜  {sum(study_on(D, w + timedelta(k)) for k in range(7)):.1f}h")
+    out += ["", f"📍 Week {len(weeks)} · දවසින් දවස", ""]
+    for k, name in enumerate(WD):
+        d = cur + timedelta(k)
+        out.append(f"{'🟢' if d <= today() and study_on(D, d) else '⚪'} {name} ({d.day}/{d.month})  ➜  {study_on(D, d):.1f}h")
+    return "\n".join(out)[:1024]
+
 async def post_progress(bot, uid, ym=None):
     from telegram import InputMediaPhoto
     D = await db_load(uid); st = D.get("_prog") or {}
     if "t" not in st:
-        st["t"] = (await bot.create_forum_topic(GROUP, "📊 Progress")).message_thread_id
-        await _db_put(uid, {"_prog": st})
+        st["t"] = (await bot.create_forum_topic(GROUP, "📊 Progress")).message_thread_id; await _db_put(uid, {"_prog": st})
     if ym:
-        await bot.send_photo(GROUP, month_img(D, ym), caption=month_text(D, ym), message_thread_id=st["t"])
-    else:
-        cur = ds(today())[:7]; wk = week_hours()
-        hrs = [study_on(D, d) for d in wk if d <= today()]
-        jobs = [("week", ds(wk[0]), "v2" + str(hrs), lambda: weekly_img(D), f"📅 {ds(wk[0])} → {ds(wk[-1])}\n━━━━━━━━━━━━━━\n" + "\n".join(f"{n} ➜ {study_on(D, d):.1f}h" for n, d in zip(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"), wk)) + f"\n━━━━━━━━━━━━━━\n⏱️ Total ➜ {sum(hrs):.1f}h"),
-                ("month", cur, "v2" + month_text(D, cur), lambda: month_img(D, cur), month_text(D, cur))]
-        for name, period, sig, img, cap in jobs:
-            old = st.get(name)
-            if old and old[0] == period:
-                if old[2] == sig: continue
-                try: await bot.edit_message_media(InputMediaPhoto(img(), caption=cap[:1000]), chat_id=GROUP, message_id=old[1], reply_markup=refresh_kb())
-                except Exception as e:
-                    if "not modified" in str(e).lower(): continue
-                    log.warning("progress edit: %s", e)
-                    sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"], reply_markup=refresh_kb()); st[name] = [period, sent.message_id, sig]; continue
-                st[name] = [period, old[1], sig]
-            else:
-                sent = await bot.send_photo(GROUP, img(), caption=cap[:1000], message_thread_id=st["t"], reply_markup=refresh_kb())
-                st[name] = [period, sent.message_id, sig]
-    if not ym: await upsert_text(bot, st, "records", GROUP, st["t"], records_text(D))
+        return await bot.send_photo(GROUP, month_img(D, ym), caption=month_text(D, ym)[:1024], message_thread_id=st["t"])
+    first = today().replace(day=1); w = first - timedelta(first.weekday()); weeks = []
+    while w <= today(): weeks.append(w); w += timedelta(7)
+    cur = ds(today())[:7]; cap = week_caption(D, weeks)
+    sig = [str([study_on(D, x + timedelta(k)) for k in range(7)]) for x in weeks]
+    al = st.get("album") or {}
+    if al.get("ym") == cur and len(al.get("ids", [])) == len(weeks):
+        for n, x in enumerate(weeks):
+            old = al["sig"][n] if n < len(al.get("sig", [])) else None
+            if old == sig[n] and (n or al.get("cap") == cap): continue
+            try: await bot.edit_message_media(InputMediaPhoto(weekly_img(D, x), caption=cap if n == 0 else None), chat_id=GROUP, message_id=al["ids"][n])
+            except Exception as e:
+                if "not modified" not in str(e).lower(): log.warning("week album: %s", e); al = {}; break
+        if al: al.update(sig=sig, cap=cap)
+    else: al = {"old": al.get("ids", []) if al.get("ym") == cur else [], "ym": None}
+    if al.get("ym") != cur:  # a new week: send the whole month again, then remove the previous album
+        media = [InputMediaPhoto(weekly_img(D, x), caption=cap if n == 0 else None) for n, x in enumerate(weeks)]
+        sent = await bot.send_media_group(GROUP, media, message_thread_id=st["t"]) if len(media) > 1 else [await bot.send_photo(GROUP, weekly_img(D, weeks[0]), caption=cap, message_thread_id=st["t"])]
+        for mid in al.get("old", []) + ([st["week"][1]] if st.pop("week", None) else []):
+            try: await bot.delete_message(GROUP, mid)
+            except Exception as e: log.warning("old album: %s", e)
+        al = {"ym": cur, "ids": [x.message_id for x in sent], "sig": sig, "cap": cap}
+    st["album"] = al
+    mt = month_text(D, cur)[:1024]; old = st.get("month")
+    if not (old and old[0] == cur and old[2] == mt):
+        try:
+            if not (old and old[0] == cur): raise KeyError
+            await bot.edit_message_media(InputMediaPhoto(month_img(D, cur), caption=mt), chat_id=GROUP, message_id=old[1], reply_markup=refresh_kb()); st["month"] = [cur, old[1], mt]
+        except Exception:
+            x = await bot.send_photo(GROUP, month_img(D, cur), caption=mt, message_thread_id=st["t"], reply_markup=refresh_kb()); st["month"] = [cur, x.message_id, mt]
+    await upsert_text(bot, st, "records", GROUP, st["t"], records_text(D))
     await _db_put(uid, {"_prog": st})
 
 async def cmd_month(update, ctx):
@@ -1147,9 +1171,10 @@ def _plot(dr, pts, vals, size):
 def _cover(im, dr, box, text, size):
     dr.rectangle(box, fill=im.getpixel((box[2], box[1]))); _txt(dr, (box[0], (box[1] + box[3]) // 2), text, size, INK, anchor="lm")
 
-def weekly_img(D):
+def weekly_img(D, start=None):
+    days = [start + timedelta(n) for n in range(7)] if start else week_hours()
     im, dr = _tpl_bg("week_bg.jpg")
-    vals = [round(study_on(D, d), 1) for d in week_hours() if d <= today()]
+    vals = [round(study_on(D, d), 1) for d in days if d <= today()]
     _plot(dr, [(151 + i * 116, 697 - min(v, 24) * 18.83) for i, v in enumerate(vals)], vals, 22)
     tot = sum(vals); pct = min(round(tot / 105 * 100), 100)
     _cover(im, dr, (150, 862, 320, 912), f"{tot:.1f}h", 46)
@@ -1467,6 +1492,7 @@ async def cmd_refresh(update, ctx):
     st = D.get("_prog") or {}
     for k in ("week", "month"):
         if st.get(k): st[k][2] = None
+    if st.get("album"): st["album"]["sig"] = []
     await _db_put(uid, {"_prog": st})
     try: await post_progress(ctx.bot, uid)
     except Exception as e: return await say(f"⚠️ {e}")
@@ -1508,6 +1534,7 @@ async def post_achievements(bot, uid, items):
         if k in sent: continue
         await bot.send_message(GROUP, f"🎉 ━━━━━━━━━━━━ 🎉\n     🏆 ACHIEVEMENT\n🎉 ━━━━━━━━━━━━ 🎉\n\n{a.get('e', '🏅')}  {a.get('t')}\n\n📅  {a.get('d')}\n\n🔥  සුපිරි! දිගටම යමු 🚀", message_thread_id=await group_topic(bot, uid, "🏆 Achievements"))
         sent.append(k); await _db_put(uid, {"_ach_sent": sent})
+        await cheer(bot, uid, GROUP, await group_topic(bot, uid, "🏆 Achievements"))
 
 async def post_checkin(bot, uid, D, day=None):
     day = day or ds(today()); done = (D.get("hlog") or {}).get(day) or []; hs = habs(D)
@@ -1539,7 +1566,7 @@ async def cmd_setup(update, ctx):
             if title in have: continue
             tid = await group_topic(ctx.bot, uid, title); made += 1
             await ctx.bot.send_message(GROUP, f"✦ {title} ✦\n━━━━━━━━━━━━━━\n📥 මෙතනට photo හෝ සටහන් දාන්න.", message_thread_id=tid)
-        await month_topic(ctx.bot, uid); await post_progress(ctx.bot, uid)
+        await month_topic(ctx.bot, uid); await post_progress(ctx.bot, uid); await group_index(ctx.bot, uid, GROUP, comeback_items)
         await m.reply_text(f"✅ අලුත් topics {made}ක් හැදුවා. Marks group එකේ ඒවාට /analyse යවන්න.")
     except Exception as e:
         log.exception(e)
@@ -1619,7 +1646,7 @@ def progress_text(D, keys, title, past):
                 v = nums([r], "final")
                 if not v: continue
                 d = "" if prev is None else f"  {'🟢▲' if v[0] > prev else '🔴▼' if v[0] < prev else '⚪'} {v[0] - prev:+g}"; prev = v[0]
-                lines.append(f"🗓 {r.get('year') or r.get('name') or n} R{r.get('round') or n} ➜ {v[0]:g}{d}")
+                lines.append(f"\n🗓  {r.get('year') or r.get('name') or n} R{r.get('round') or n} ➜ {v[0]:g}{d}")
                 parts = [f"{p.upper()} {nums([r], p)[0]:g}" for p in ("mcq", "seq", "essay", "partA", "partB") if nums([r], p)]
                 if parts: lines.append("      ▸ " + " · ".join(parts))
                 if r.get("date"): months.setdefault(str(r["date"])[:7], []).append(v[0])
@@ -1664,6 +1691,7 @@ async def cmd_vault(update, ctx):
     try:
         if k not in VAULT:
             for key in VAULT: await topic_of(key)
+            await group_index(ctx.bot, uid, VAULT_GROUP, lambda D: [(VAULT[k], v) for k, v in (D.get("_vault") or {}).items()])
             return await m.reply_text("📂 Study Vault\nPhoto/PDF එකේ caption එකට:\n" + "\n".join(f"/v {a} නම  ➜ {b}" for a, b in VAULT.items()))
         cap = f"✨ {VAULT[k]} ✨\n━━━━━━━━━━━━━━\n📝 {note or '—'}\n📅 {ds(today())}"[:1000]
         if m.photo or m.document: await ctx.bot.copy_message(VAULT_GROUP, m.chat_id, m.message_id, caption=cap, message_thread_id=await topic_of(k))
@@ -1673,6 +1701,37 @@ async def cmd_vault(update, ctx):
         log.exception(e)
         if "thread not found" in str(e).lower(): await _db_put(uid, {"_vault": {}})
         await m.reply_text(f"⚠️ {e}\nආයෙ යවන්න.")
+
+async def group_index(bot, uid, chat, pick):
+    D = await db_load(uid); key = f"_gidx_{chat}"; st = D.get(key) or {}
+    base = "https://t.me/c/" + str(chat).removeprefix("-100")
+    text = "\n".join(["🧭 <b>INDEX</b>", "━━━━━━━━━━━━━━", ""] + [f"▸  <a href='{base}/{t}'>{esc(n)}</a>\n" for n, t in pick(D) if t])[:4000]
+    if "t" not in st:
+        st["t"] = (await bot.create_forum_topic(chat, "🧭 INDEX")).message_thread_id; await _db_put(uid, {key: st})
+    try:
+        if st.get("m"): await bot.edit_message_text(text, chat_id=chat, message_id=st["m"], parse_mode="HTML")
+        else:
+            st["m"] = (await bot.send_message(chat, text, message_thread_id=st["t"], parse_mode="HTML")).message_id
+            await _db_put(uid, {key: st}); await bot.pin_chat_message(chat, st["m"], disable_notification=True)
+    except Exception as e:
+        log.warning("index: %s", e)
+        if "thread not found" in str(e).lower(): await _db_put(uid, {key: {}})
+
+def comeback_items(D):
+    months = [(f"📁 {k[7:]}", v) for k, v in sorted(D.items()) if k.startswith("_topic_")]
+    return months + [("📊 Progress", (D.get("_prog") or {}).get("t"))] + list((D.get("_topics") or {}).items())
+
+async def cheer(bot, uid, chat, thread=None):
+    ids = (await db_load(uid)).get("_stickers") or []
+    if not ids: return
+    try: await bot.send_sticker(chat, ids[int(datetime.now().timestamp()) % len(ids)], message_thread_id=thread)
+    except Exception as e: log.warning("sticker: %s", e)
+
+async def on_sticker(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS: return
+    f = update.effective_message.sticker.file_id; ids = [x for x in D.get("_stickers") or [] if x != f][-29:] + [f]
+    await _db_put(uid, {"_stickers": ids}); await update.effective_message.reply_text(f"✅ Sticker save වුණා ({len(ids)}/30)\n🎉 /day සහ Achievements එක්ක යවනවා")
 
 async def on_photo(update, ctx):
     m = update.effective_message
