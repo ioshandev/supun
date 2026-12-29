@@ -91,6 +91,7 @@ def build_bot_app() -> Application:
     bot.add_handler(CommandHandler("quit", cmd_disc))
     bot.add_handler(CommandHandler("disc", cmd_disc))
     bot.add_handler(__import__("telegram.ext").ext.CallbackQueryHandler(on_confirm, pattern="^y:"), group=-1)
+    bot.add_handler(CommandHandler("rise", cmd_rise))
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -940,6 +941,9 @@ async def db_put(uid, patch):
     if GROUP and uid in OWNERS and "hlog" in patch:
         try: await sync_checkin((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("checkin: %s", e)
+    if DISC and uid in OWNERS and "forge" in patch:
+        try: await rise_sync((await get_bot_app()).bot, uid)
+        except Exception as e: log.warning("rise: %s", e)
     if DISC and uid in OWNERS and "disc" in patch:
         try: await disc_sync((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("disc: %s", e)
@@ -1456,19 +1460,9 @@ def z_series(D, stats, past):
     return out
 
 def z_img(title, pts):
-    im = Image.new("RGB", (1200, 800), (244, 241, 255)); dr = ImageDraw.Draw(im); pur, ink = (100, 40, 220), (25, 10, 75)
-    dr.rounded_rectangle((25, 25, 1175, 775), 36, fill=(255, 255, 255))
-    _txt(dr, (60, 75), f"OmegaVX · {title}", 38, ink, anchor="lm")
-    _txt(dr, (60, 125), f"Latest Z {pts[-1][1]:.3f}   ·   Best {max(z for _, z in pts):.3f}" if pts else "තාම Final marks නෑ", 28, pur, anchor="lm")
-    y = lambda z: 640 - (max(-2.0, min(3.0, z)) + 2) * 92
-    for v in (-2, -1, 0, 1, 2, 3):
-        dr.line([(110, y(v)), (1140, y(v))], fill=(150, 140, 190) if v == 0 else (228, 224, 246), width=2); _txt(dr, (90, y(v)), str(v), 24, ink, anchor="rm")
-    last = pts[-20:]; step = 1000 / max(len(last), 1); xy = [(130 + step * (i + .4), y(z)) for i, (_, z) in enumerate(last)]
-    if len(xy) > 1: dr.line(xy, fill=pur, width=5)
-    for (x, py), (name, z) in zip(xy, last):
-        dr.ellipse((x - 9, py - 9, x + 9, py + 9), fill=pur); _txt(dr, (x, py - 26), f"{z:.2f}", 20, ink)
-        t = Image.new("RGBA", (110, 24), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (109, 12), name[:10], 17, ink, anchor="rm"); t = t.rotate(90, expand=True); im.paste(t, (int(x) - 12, 652), t)
-    b = io.BytesIO(); im.save(b, "JPEG", quality=92); b.seek(0); b.name = "z.jpg"; return b
+    subj = title.split(" · ")[0]; kind = "Past Papers" if "Past" in title else "Class Papers"
+    foot = f"Latest Z {pts[-1][1]:.3f}  ·  Best {max(z for _, z in pts):.3f}" if pts else "Final marks දැම්මම එනවා"
+    return tpl_chart((subj, kind, "Z-Score"), [z for _, z in pts], -2, 3, foot, [n for n, _ in pts])
 
 async def z_charts(bot, uid):
     from telegram import InputMediaPhoto
@@ -1478,7 +1472,7 @@ async def z_charts(bot, uid):
             if key not in st:
                 st[key] = {"t": (await bot.create_forum_topic(MARKS_GROUP, title)).message_thread_id}; await _db_put(uid, {"_zc": st})
             for label, pts in z_series(D, stats, past).items():
-                sig = str([(n, round(z, 3)) for n, z in pts]); had = st[key].get(label)
+                sig = "v2" + str([(n, round(z, 3)) for n, z in pts]); had = st[key].get(label)
                 if had and had[1] == sig: continue
                 name = f"{label} · {'Past' if past else 'Class'} Z"
                 cap = f"📉 <b>{name}</b>\n\n" + ("\n".join(f"• {n}  ➜  <b>{z:.3f}</b>" for n, z in pts[-8:]) or "⏳ Final marks දැම්මම එනවා") + "\n\n<i>estimate</i>"
@@ -1551,7 +1545,7 @@ async def cmd_resetmarks(update, ctx):
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
 
-NEW_CMDS = [("do", "🤖 AI: කළ දේ කියන්න"), ("disc", "🛡 Discipline"), ("urge", "🌊 Urge"), ("slip", "↩️ Slip"), ("v", "📂 Study Vault"), ("setup", "📂 Topics ඔක්කොම හදන්න"), ("mistake", "❌ වැරැද්දක් ලියන්න"), ("formula", "📖 Formula"), ("doubt", "❓ Doubt"), ("wgoal", "🎯 සතියේ goal"), ("win", "🌟 Small win"), ("sleep", "😴 නින්ද"), ("plan", "🌅 හෙට plan"),
+NEW_CMDS = [("rise", "💎 Rebuild"), ("do", "🤖 AI: කළ දේ කියන්න"), ("disc", "🛡 Discipline"), ("urge", "🌊 Urge"), ("slip", "↩️ Slip"), ("v", "📂 Study Vault"), ("setup", "📂 Topics ඔක්කොම හදන්න"), ("mistake", "❌ වැරැද්දක් ලියන්න"), ("formula", "📖 Formula"), ("doubt", "❓ Doubt"), ("wgoal", "🎯 සතියේ goal"), ("win", "🌟 Small win"), ("sleep", "😴 නින්ද"), ("plan", "🌅 හෙට plan"),
             ("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("zclass", "Class paper mean / SD"), ("mark", "✍️ Marks දාන්න"),
             ("papers", "📝 Paper නම්"), ("addpaper", "➕ අලුත් paper"), ("chart", "Paper chart"), ("months", "📅 මාස charts"),
             ("month", "📊 Progress"), ("day", "📤 අද report"), ("resetmarks", "♻️ Marks reset")]
@@ -1880,7 +1874,7 @@ async def cmd_do(update, ctx):
         await m.reply_text("උදා: /do අද physics පැය 3ක් self study කළා, cold shower ගත්තා")
 
 # ---------- discipline
-DT = {"plan": "🎯 Today Plan", "quit": "🚫 Bad Habits", "urge": "🌊 Urge Log", "night": "🌙 Night Review", "score": "📊 Discipline Score"}
+DT = {"plan": "🎯 Today Plan", "quit": "🚫 Bad Habits", "urge": "🌊 Urge Log", "night": "🌙 Night Review", "score": "📊 Discipline Score", "rise": "💎 Today", "tasks": "🎯 Daily Tasks", "water": "💧 Water", "body": "💪 Workout", "sleep": "😴 Sleep", "mood": "🧠 Mood", "urge2": "🌊 Urge Log"}
 
 async def disc_topic(bot, uid, key):
     st = (await db_load(uid)).get("_disc") or {}
@@ -1916,6 +1910,87 @@ async def disc_sync(bot, uid):
                 log.warning("disc: %s", e)
                 if "not found" in str(e).lower(): st.pop(key, None); t = (await db_load(uid)).get("_disc") or {}; t.pop(key, None); await _db_put(uid, {"_disc": t})
         await _db_put(uid, {"_dmsg": st})
+
+def rise_text(D, day=None):
+    x = D.get("forge") or {}; d = day or ds(today()); v = (x.get("days") or {}).get(d) or {}
+    urges = [u for u in x.get("ur") or [] if u.get("d") == d]; slips = sorted(x.get("slips") or [])
+    clean = (today() - date.fromisoformat(slips[-1][:10])).days if slips else None
+    out = ["✨ ━━━━━━━━━━━ ✨", f"   💎 REBUILD · {d}", "✨ ━━━━━━━━━━━ ✨", "",
+           f"✅ ඉවර කළ වැඩ ➜ {len(v.get('done') or [])}", f"💧 වතුර ➜ {v.get('w', 0)}", f"💪 Push-ups ➜ {v.get('pu', 0)}   🦵 Squats ➜ {v.get('sq', 0)}",
+           f"🌊 Urges ➜ {len(urges)} (ජයගත්තා {sum(bool(u.get('ok')) for u in urges)})"]
+    if clean is not None: out.append(f"🛡 Clean streak ➜ {clean} දවස්")
+    return "\n".join(out + ["", "🚀 එක දවසක් ඇති. අද ඒක."])
+
+def tpl_chart(head, pts, lo, hi, foot, labels=None):
+    """Plots onto the same template as the marks charts."""
+    im, dr = _tpl_bg("marks_bg.jpg")
+    for x0, x1, t in ((148, 360, head[0]), (543, 755, head[1]), (947, 1180, head[2])): _cover(im, dr, (x0, 208, x1, 230), t[:18], 19)
+    bg = im.getpixel((600, 420))
+    dr.rectangle((108, 357, 1212, 365), fill=bg)                                    # template's mark target line
+    dr.rectangle((925, 290, 1222, 318), fill=im.getpixel((880, 303)))                # its legend
+    dr.rectangle((1112, 52, 1205, 126), fill=im.getpixel((1108, 90)))                # its "Target 95"
+    _txt(dr, (1155, 90), head[1] if head[0] == "Rebuild" else "Z", 18 if head[0] == "Rebuild" else 44, P)
+    dr.rectangle((45, 334, 101, 701), fill=im.getpixel((40, 520)))
+    for n in range(11): _txt(dr, (94, 689 - n * 34.3), f"{lo + (hi - lo) * n / 10:g}", 21, INK, anchor="rm")
+    y = lambda v: 689 - (max(lo, min(v, hi)) - lo) / (hi - lo) * 343
+    xy = [(118 + i * 36.37, y(v)) for i, v in enumerate(pts[-31:])]
+    _plot(dr, xy, [round(v, 2) for v in pts[-31:]], 16)
+    if labels is not None:
+        dr.rectangle((106, 703, 1225, 757), fill=im.getpixel((1225, 750)))
+        for i, g in enumerate(labels[-31:]):
+            t = Image.new("RGBA", (62, 18), (0, 0, 0, 0)); _txt(ImageDraw.Draw(t), (61, 9), g, 12, INK, anchor="rm"); t = t.rotate(90, expand=True); im.paste(t, (int(118 + i * 36.37) - 9, 699), t)
+    _txt(dr, (640, 805), foot, 30, INK)
+    return _tpl_jpg(im)
+
+def sleep_hours(v):
+    try:
+        a = datetime.strptime(v["bed"], "%H:%M"); b = datetime.strptime(v["wake"], "%H:%M")
+        return round((b - a).seconds / 3600, 1)
+    except Exception: return 0
+
+RB = (("tasks", "🎯 Daily Tasks", "Tasks", 10, lambda v, u: len(v.get("done") or [])), ("water", "💧 Water", "Water", 20, lambda v, u: v.get("w") or 0),
+      ("body", "💪 Workout", "Push-ups + Squats", 200, lambda v, u: (v.get("pu") or 0) + (v.get("sq") or 0)), ("sleep", "😴 Sleep", "Sleep hours", 10, lambda v, u: sleep_hours(v)),
+      ("mood", "🧠 Mood", "Mood", 5, lambda v, u: v.get("mood") or 0), ("urge2", "🌊 Urge Log", "Urges", 10, lambda v, u: u))
+
+async def rise_charts(bot, uid):
+    from telegram import InputMediaPhoto
+    D = await db_load(uid); x = D.get("forge") or {}; st = D.get("_rbc") or {}; t = today(); month = ds(t)[:7]
+    days = [ds(t.replace(day=n)) for n in range(1, t.day + 1)]
+    for key, title, name, hi, get in RB:
+        vals = []
+        for d in days:
+            try: vals.append(float(get((x.get("days") or {}).get(d) or {}, sum(u.get("d") == d for u in x.get("ur") or []))))
+            except Exception: vals.append(0)
+        top = hi if max(vals) <= hi else (int(max(vals) // 10) + 1) * 10
+        sig = str([month, vals]); had = st.get(key)
+        if had and had[1] == sig: continue
+        active = [v for v in vals if v]
+        cap = f"✨ {title} · {month}\n━━━━━━━━━━━━━━\n\n📍 අද  ➜  {vals[-1]:g}\n🏆 හොඳම  ➜  {max(vals):g}\n📊 Average  ➜  {sum(active) / max(len(active), 1):.1f}\n🗓 Log කළ දවස්  ➜  {len(active)}"
+        img = tpl_chart(("Rebuild", name, month), vals, 0, top, f"{name} · {month}")
+        try:
+            tid = await disc_topic(bot, uid, key)
+            if had and had[2] == month: await bot.edit_message_media(InputMediaPhoto(img, caption=cap), chat_id=DISC, message_id=had[0]); mid = had[0]
+            else: mid = (await bot.send_photo(DISC, img, caption=cap, message_thread_id=tid)).message_id
+            st[key] = [mid, sig, month]; await _db_put(uid, {"_rbc": st})
+        except Exception as e:
+            log.warning("rise chart: %s", e)
+            if "not found" in str(e).lower():
+                st.pop(key, None); d = (await db_load(uid)).get("_disc") or {}; d.pop(key, None); await _db_put(uid, {"_disc": d, "_rbc": st})
+
+async def rise_sync(bot, uid):
+    D = await db_load(uid); st = D.get("_rise") or {}; d = ds(today())
+    await upsert_text(bot, st, d, DISC, await disc_topic(bot, uid, "rise"), rise_text(D, d)); await _db_put(uid, {"_rise": st})
+    await rise_charts(bot, uid)
+
+async def cmd_rise(update, ctx):
+    uid, D = await ctx_data(update)
+    if uid not in OWNERS: return
+    await update.effective_message.reply_text(rise_text(D) + "\n\n📲 " + PUBLIC + "/d/")
+    if DISC:
+        try:
+            await rise_sync(ctx.bot, uid)
+            await group_index(ctx.bot, uid, DISC, lambda D: [(DT[k], v) for k, v in (D.get("_disc") or {}).items() if k in DT])
+        except Exception as e: log.warning("rise: %s", e); await update.effective_message.reply_text(f"⚠️ {e}")
 
 async def cmd_disc(update, ctx):
     uid, D = await ctx_data(update); m = update.effective_message
