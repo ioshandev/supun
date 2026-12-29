@@ -83,6 +83,14 @@ def build_bot_app() -> Application:
     bot.add_handler(MessageHandler(filters.Document.ALL & filters.CaptionRegex(r"^/v "), cmd_vault))
     bot.add_handler(CommandHandler("v", cmd_vault))
     bot.add_handler(MessageHandler(filters.Sticker.ALL & filters.ChatType.PRIVATE, on_sticker))
+    bot.add_handler(CommandHandler("do", cmd_do))
+    bot.add_handler(CommandHandler("night", cmd_disc))
+    bot.add_handler(CommandHandler("morning", cmd_disc))
+    bot.add_handler(CommandHandler("urge", cmd_disc))
+    bot.add_handler(CommandHandler("slip", cmd_disc))
+    bot.add_handler(CommandHandler("quit", cmd_disc))
+    bot.add_handler(CommandHandler("disc", cmd_disc))
+    bot.add_handler(__import__("telegram.ext").ext.CallbackQueryHandler(on_confirm, pattern="^y:"), group=-1)
     bot.add_handler(CommandHandler("day", cmd_day))
     bot.add_handler(MessageHandler(filters.PHOTO, on_photo))
     bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
@@ -671,6 +679,8 @@ async def on_text(update, ctx):
     if update.effective_message.chat.type != "private": return
     uid, D = await ctx_data(update)
     if not uid: return
+    t = update.effective_message.text or ""
+    if uid in OWNERS and ai_on() and re.search(r"\d.*(පැය|hour|hrs?\b|marks|ලකුණු|mcq|essay)|(පැය|hour|marks|ලකුණු|mcq|essay).*\d|(කළා|කරා)\b|(කළා|කරා)$", t, re.I) and await agent(update, D, t): return
     text = (update.effective_message.text or "").strip(); chat = update.effective_chat.id
     if text.startswith("🕐 Count Down"): ctx.user_data.pop("await", None); return await send_home(chat, ctx.bot, D, uid)
     if text in BOTTOM: ctx.user_data.pop("await", None); return await send_page(chat, ctx, D, BOTTOM[text])
@@ -1538,7 +1548,7 @@ async def cmd_resetmarks(update, ctx):
     if z: z.pop(f"z{MARKS_GROUP}", None); await _db_put(uid, {"_z": z})
     await update.effective_message.reply_text("♻️ Reset වුණා. Marks group එකේ පරණ topics delete කරලා /analyse යවන්න.")
 
-NEW_CMDS = [("v", "📂 Study Vault"), ("setup", "📂 Topics ඔක්කොම හදන්න"), ("mistake", "❌ වැරැද්දක් ලියන්න"), ("formula", "📖 Formula"), ("doubt", "❓ Doubt"), ("wgoal", "🎯 සතියේ goal"), ("win", "🌟 Small win"), ("sleep", "😴 නින්ද"), ("plan", "🌅 හෙට plan"),
+NEW_CMDS = [("do", "🤖 AI: කළ දේ කියන්න"), ("disc", "🛡 Discipline"), ("urge", "🌊 Urge"), ("slip", "↩️ Slip"), ("v", "📂 Study Vault"), ("setup", "📂 Topics ඔක්කොම හදන්න"), ("mistake", "❌ වැරැද්දක් ලියන්න"), ("formula", "📖 Formula"), ("doubt", "❓ Doubt"), ("wgoal", "🎯 සතියේ goal"), ("win", "🌟 Small win"), ("sleep", "😴 නින්ද"), ("plan", "🌅 හෙට plan"),
             ("analyse", "📈 Marks charts"), ("z", "🎯 Z-Score"), ("zstat", "Mean / SD දාන්න"), ("zclass", "Class paper mean / SD"), ("mark", "✍️ Marks දාන්න"),
             ("papers", "📝 Paper නම්"), ("addpaper", "➕ අලුත් paper"), ("chart", "Paper chart"), ("months", "📅 මාස charts"),
             ("month", "📊 Progress"), ("day", "📤 අද report"), ("resetmarks", "♻️ Marks reset")]
@@ -1794,6 +1804,143 @@ async def on_sticker(update, ctx):
     f = update.effective_message.sticker.file_id; ids = [x for x in D.get("_stickers") or [] if x != f][-29:] + [f]
     await _db_put(uid, {"_stickers": ids}); await update.effective_message.reply_text(f"✅ Sticker save වුණා ({len(ids)}/30)\n🎉 /day සහ Achievements එක්ක යවනවා")
 
+# ============================================================ AI agent + discipline group
+DISC = int(os.environ.get("DISC_GROUP_ID", "0") or 0)
+AGENT = """You turn a Sri Lankan A/L student's message (Sinhala/Singlish/English) into actions. Reply with ONLY a JSON array.
+Allowed: {"a":"study","subject":"Physics|Chemistry|Pure|Applied","hours":2,"date":"YYYY-MM-DD","type":"SelfStudy|Classes"}
+{"a":"habit","name":"<exactly one of HABITS>","date":"YYYY-MM-DD"}
+{"a":"mark","subject":"Physics|Chemistry|Pure|Applied","paper":"<one of PAPERS>","year":2024,"round":1,"mcq":0,"seq":0,"essay":0,"partA":0,"partB":0,"final":0}
+{"a":"note","kind":"mistake|formula|doubt|win|plan|wgoal","text":"..."}  {"a":"ach","text":"..."}
+Include only what the message states; never invent a number or a subject. If it asks a question or states nothing to record, return []."""
+
+async def agent(update, D, text):
+    names = [h[1] for h in habs(D)]; papers = {k: list(v) for k, v in (D.get(MK) or MK_START).items()}
+    raw = await llm(AGENT, [{"role": "user", "content": f"TODAY {ds(today())}\nHABITS {names}\nPAPERS {papers}\nMESSAGE {text}"}], None, 900)
+    try: acts = json.loads(raw[raw.index("["):raw.rindex("]") + 1])
+    except Exception: return False
+    good, lines = [], []
+    for x in acts[:15]:
+        try:
+            k = x["a"]; d = x.get("date") or ds(today()); datetime.strptime(d, "%Y-%m-%d")
+            if d > ds(today()): continue
+            if k == "study": assert x["subject"] in MK_START and 0 < float(x["hours"]) <= 18; lines.append(f"📚 {x['subject']} {x['hours']}h · {d}")
+            elif k == "habit": assert x["name"] in names; lines.append(f"✅ {x['name']} · {d}")
+            elif k == "mark":
+                assert x["paper"] in papers[x["subject"]]; got = {p: float(x[p]) for p in ("mcq", "seq", "essay", "partA", "partB", "final") if x.get(p) not in (None, "", 0)}
+                assert got and all(0 <= v <= 1000 for v in got.values()); lines.append(f"📈 {x['subject']} {x['paper']} {x.get('year', '')}: " + ", ".join(f"{p} {v:g}" for p, v in got.items()))
+            elif k in ("note", "ach"): assert x["text"]; lines.append(("🏆 " if k == "ach" else "📝 ") + x["text"][:200])
+            else: continue
+            x["date"] = d; good.append(x)
+        except Exception: continue
+    if not good: return False
+    from telegram import InlineKeyboardButton as Bt, InlineKeyboardMarkup as K
+    uid = primary(); await _db_put(uid, {"_pending": good})
+    await update.effective_message.reply_text("🤖 මෙහෙම save කරන්නද?\n\n" + "\n".join(lines), reply_markup=K([[Bt("✅ ඔව්", callback_data="y:1"), Bt("❌ නෑ", callback_data="y:0")]]))
+    return True
+
+async def apply_actions(uid, acts):
+    D = await db_load(uid); patch = {}
+    def get(key, default):
+        if key not in patch: patch[key] = json.loads(json.dumps(D.get(key) or default))
+        return patch[key]
+    for n, x in enumerate(acts):
+        k, d = x["a"], x["date"]; y, mo, day = map(int, d.split("-"))
+        if k == "study":
+            t = get(SK, {}).setdefault(f"{y}-{mo - 1}", {}).setdefault(str(day), {}).setdefault(x.get("type") if x.get("type") == "Classes" else "SelfStudy", {})
+            t[x["subject"]] = float(t.get(x["subject"], 0) or 0) + float(x["hours"])
+        elif k == "habit":
+            log_ = get("hlog", {}); hid = next(h[0] for h in habs(D) if h[1] == x["name"]); log_[d] = list(dict.fromkeys(log_.get(d, []) + [hid]))
+        elif k == "mark":
+            rows = get(MK, MK_START)[x["subject"]][x["paper"]]
+            rec = {p: x[p] for p in ("mcq", "seq", "essay", "partA", "partB", "final") if x.get(p) not in (None, "", 0)}
+            rec.update(final=rec.get("final", ""), date=d, round=str(x.get("round") or 1), name=str(x.get("year") or x["paper"]))
+            if x.get("year"): rec["year"] = int(x["year"])
+            rows.append(rec)
+        elif k == "note": get("book", []).append({"id": f"ai{datetime.now().timestamp()}-{n}", "k": x.get("kind") if x.get("kind") in BOOK else "win", "t": x["text"][:800], "d": d})
+        elif k == "ach": get("ach", []).append({"e": "🏅", "t": x["text"][:200], "d": d})
+    for key, val in patch.items(): await db_put(uid, {key: val})
+
+async def on_confirm(update, ctx):
+    q = update.callback_query; await q.answer(); uid, D = await ctx_data(update)
+    if uid in OWNERS:
+        acts = D.get("_pending") or []; await _db_put(uid, {"_pending": []})  # a second tap does nothing
+        if q.data == "y:1" and acts: await apply_actions(uid, acts)
+        await q.edit_message_text(("✅ Save වුණා" if q.data == "y:1" and acts else "❌ Save කළේ නෑ") + "\n\n" + q.message.text.partition("\n\n")[2])
+    from telegram.ext import ApplicationHandlerStop
+    raise ApplicationHandlerStop
+
+async def cmd_do(update, ctx):
+    uid, D = await ctx_data(update); m = update.effective_message
+    if uid not in OWNERS or m.chat.type != "private": return
+    if not ai_on(): return await m.reply_text("⚠️ Vercel එකේ GEMINI_API_KEY දාන්න")
+    if not ctx.args or not await agent(update, D, " ".join(ctx.args)):
+        await m.reply_text("උදා: /do අද physics පැය 3ක් self study කළා, cold shower ගත්තා")
+
+# ---------- discipline
+DT = {"plan": "🎯 Today Plan", "quit": "🚫 Bad Habits", "urge": "🌊 Urge Log", "night": "🌙 Night Review", "score": "📊 Discipline Score"}
+
+async def disc_topic(bot, uid, key):
+    st = (await db_load(uid)).get("_disc") or {}
+    if key not in st:
+        st[key] = (await bot.create_forum_topic(DISC, DT[key])).message_thread_id; await _db_put(uid, {"_disc": st})
+    return st[key]
+
+async def disc_sync(bot, uid):
+    D = await db_load(uid); x = D.get("disc") or {}; now = today(); board = ["✨ <b>BAD HABITS · STREAKS</b>", ""]
+    for name, h in (x.get("quit") or {}).items():
+        run = (now - date.fromisoformat(h["start"])).days
+        board += [f"🛡 <b>{esc(name)}</b>", f"    🔥 {run} දවස්   🏆 best {max(run, h.get('best', 0))}   ↩️ {len(h.get('slips', []))}", ""]
+    if not x.get("quit"): board.append("➕ /quit නම")
+    rows = []
+    for n in range(6, -1, -1):
+        d = now - timedelta(n); hp = day_pct(D, ds(d)); sp = min(study_on(D, d) / 15, 1); slips = sum(ds(d) in h.get("slips", []) for h in (x.get("quit") or {}).values())
+        sc = max(0, round(hp * 50 + sp * 50 - slips * 10)); rows.append((d, sc))
+    hours = [u["h"] for u in (x.get("urges") or [])[-50:]]
+    score = ["📊 <b>DISCIPLINE SCORE</b>", "<pre>" + "\n".join(f"{d.strftime('%a %d/%m')}  {bar10(sc)} {sc:3}" for d, sc in rows) + "</pre>",
+             f"⭐ සතියේ average ➜ <b>{sum(s for _, s in rows) / 7:.0f}/100</b>", "<i>habits 50 + පාඩම් 15h 50 − slip 10</i>"]
+    if hours:
+        top = max(set(hours), key=hours.count); score += ["", f"🌊 Urge වැඩිම වෙලාව ➜ <b>{top}:00</b> ({hours.count(top)}/{len(hours)})", "💡 ඒ වෙලාවට කලින්ම phone එක පැත්තකින් තියලා වෙන වැඩක් plan කරමු."]
+    st = D.get("_dmsg") or {}
+    for key, text in (("quit", "\n".join(board)), ("score", "\n".join(score))):
+        tid = await disc_topic(bot, uid, key)
+        try:
+            if st.get(key): await bot.edit_message_text(text, chat_id=DISC, message_id=st[key], parse_mode="HTML")
+            else:
+                st[key] = (await bot.send_message(DISC, text, message_thread_id=tid, parse_mode="HTML")).message_id
+                await bot.pin_chat_message(DISC, st[key], disable_notification=True)
+        except Exception as e:
+            if "not modified" not in str(e).lower():
+                log.warning("disc: %s", e)
+                if "not found" in str(e).lower(): st.pop(key, None); t = (await db_load(uid)).get("_disc") or {}; t.pop(key, None); await _db_put(uid, {"_disc": t})
+        await _db_put(uid, {"_dmsg": st})
+
+async def cmd_disc(update, ctx):
+    uid, D = await ctx_data(update); m = update.effective_message
+    if uid not in OWNERS: return
+    if not DISC: return await m.reply_text("⚠️ Vercel එකේ DISC_GROUP_ID දාන්න")
+    cmd = m.text.split()[0][1:].split("@")[0]; text = " ".join(ctx.args or [])[:600]; x = D.get("disc") or {}; q = x.setdefault("quit", {}); now = ds(today())
+    try:
+        if cmd == "quit" and text: q.setdefault(text[:40], {"start": now, "best": 0, "slips": []}); out = "🛡 Track කරන්න පටන් ගත්තා. අද Day 0."
+        elif cmd == "slip":
+            name = find_name(text, q) if text else (next(iter(q)) if len(q) == 1 else None)
+            if not name: return await m.reply_text("/slip නම\n" + ", ".join(q))
+            h = q[name]; h["best"] = max(h.get("best", 0), (today() - date.fromisoformat(h["start"])).days); h["start"] = now; h.setdefault("slips", []).append(now)
+            out = "💙 කිව්ව එක හොඳයි. එක වැටීමකින් කලින් කළ දේ නැති වෙන්නේ නෑ. දැන්ම නැගිටලා වතුර බීලා පොඩි වැඩක් කරමු."
+        elif cmd == "urge":
+            x.setdefault("urges", []).append({"d": now, "h": datetime.now(ZoneInfo("Asia/Colombo")).hour, "t": text}); x["urges"] = x["urges"][-200:]
+            await ctx.bot.send_message(DISC, f"🌊 {now}\n📝 {text or '—'}\n\n⏳ විනාඩි 10ක් ඉන්න. Urge එක අඩු වෙනවා.", message_thread_id=await disc_topic(ctx.bot, uid, "urge")); out = "💪 ලිව්ව එක ලොකු දෙයක්. විනාඩි 10ක් phone එකෙන් ඈත් වෙන්න."
+        elif cmd in ("morning", "night") and text:
+            key = "plan" if cmd == "morning" else "night"
+            await ctx.bot.send_message(DISC, f"✨ {DT[key]} · {now}\n━━━━━━━━━━━━━━\n\n{text}", message_thread_id=await disc_topic(ctx.bot, uid, key)); out = "✅ දැම්මා"
+        else:
+            for k in DT: await disc_topic(ctx.bot, uid, k)
+            out = "🧭 /quit නම · /slip නම · /urge මොකද වුණේ · /morning අද plan · /night අද ගැන"
+        await db_put(uid, {"disc": x}); await disc_sync(ctx.bot, uid)
+        await group_index(ctx.bot, uid, DISC, lambda D: [(DT[k], v) for k, v in (D.get("_disc") or {}).items()])
+        await m.reply_text(out)
+    except Exception as e:
+        log.exception(e); await m.reply_text(f"⚠️ {e}")
+
 async def on_photo(update, ctx):
     m = update.effective_message
     if m.chat.type != "private": return
@@ -2008,7 +2155,7 @@ async def cron(request: Request, t: str = "am"):
         msg = "🌅 සුබ උදෑසනක්! අද quote එක 👇\n<tg-spoiler>✨ අද පොඩි පියවරක් හරි ඉස්සරහට.</tg-spoiler>" if t == "am" else "🌙 Task photo එක දාලා /day යවන්න.\n\n" + day_text(D)
         await bot_app.bot.send_message(uid, msg, parse_mode="HTML")
         if t == "pm" and GROUP:
-            try: await post_progress(bot_app.bot, uid); await post_checkin(bot_app.bot, uid, D)
+            try: await post_progress(bot_app.bot, uid); await post_checkin(bot_app.bot, uid, D); DISC and await disc_sync(bot_app.bot, uid)
             except Exception as e: log.warning("progress: %s", e)
     return {"ok": True}
 
