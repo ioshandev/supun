@@ -940,6 +940,9 @@ async def db_put(uid, patch):
     if GROUP and uid in OWNERS and "hlog" in patch:
         try: await sync_checkin((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("checkin: %s", e)
+    if DISC and uid in OWNERS and "disc" in patch:
+        try: await disc_sync((await get_bot_app()).bot, uid)
+        except Exception as e: log.warning("disc: %s", e)
     if GROUP and uid in OWNERS and "book" in patch:
         try: await post_book((await get_bot_app()).bot, uid, patch["book"] or [])
         except Exception as e: log.warning("book: %s", e)
@@ -2186,3 +2189,4 @@ async def ai_api(request: Request):
 
 from fastapi.staticfiles import StaticFiles
 app.mount("/z", StaticFiles(directory=os.path.join(HERE, "static", "z"), html=True), name="z")
+app.mount("/d", StaticFiles(directory=os.path.join(HERE, "static", "d"), html=True), name="d")

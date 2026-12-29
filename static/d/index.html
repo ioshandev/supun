@@ -1,0 +1,47 @@
+<!doctype html><html lang="si"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Discipline · Supu</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png"><meta name="theme-color" content="#1e3a8a">
+<style>:root{--bg:#f1f3fb;--c:#fff;--t:#111a3a;--m:#6b7096;--i:#eef0fa;--a:#2563eb}@media(prefers-color-scheme:dark){:root{--bg:#0d0f1e;--c:#181b31;--t:#eef;--m:#989dc4;--i:#232743}}
+*{box-sizing:border-box}body{margin:0 auto;max-width:560px;padding:14px 14px calc(30px + env(safe-area-inset-bottom));background:var(--bg);color:var(--t);font:15px/1.5 system-ui,'Noto Sans Sinhala',sans-serif}
+.hero{background:linear-gradient(135deg,#172554,#2563eb);color:#fff;border-radius:30px;padding:22px;text-align:center}.hero b{font-size:3.2rem;display:block;line-height:1.1}
+.c{background:var(--c);border-radius:22px;padding:14px 16px;margin-top:12px}h3{margin:0 0 8px;font-size:1rem}small{color:var(--m)}
+input,button{font:inherit;border:0;border-radius:14px;padding:12px 14px;background:var(--i);color:var(--t)}input{width:100%;margin-bottom:6px}button{cursor:pointer;transition:transform .12s}button:active{transform:scale(.95)}.p{background:var(--a);color:#fff;font-weight:700}
+.r{display:flex;gap:8px;align-items:center;margin-bottom:8px}.r>:first-child{flex:1;min-width:0;text-align:left;margin:0}.done{text-decoration:line-through;opacity:.6}
+.urge{width:100%;margin-top:12px;padding:18px;background:linear-gradient(135deg,#f97316,#ef4444);color:#fff;font-weight:800;border-radius:22px}
+.bars{display:flex;gap:6px;text-align:center;font-size:.7rem}.bars>div{flex:1}.bars i{display:flex;align-items:flex-end;height:100px;background:var(--i);border-radius:99px;overflow:hidden;margin:4px 0}.bars u{width:100%;background:var(--a);border-radius:99px}
+#st{text-align:center;margin-top:12px;font-size:.8rem;color:var(--m)}</style></head><body><main></main><div id="st"></div>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`),get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const dk=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),ago=n=>{const d=new Date();d.setDate(d.getDate()-n);return d};
+let X=get('dz_disc',{}),R=get('dz_ro',{}),T=0,left=0;
+const norm=()=>{X.quit=X.quit||{};X.urges=X.urges||[];X.days=X.days||{}};norm();
+const key=()=>get('__web',{}).key,head=()=>window.Telegram?.WebApp?.initData?{'X-Init-Data':Telegram.WebApp.initData}:{'X-Web-Key':key()};
+function merge(s,l){const u=new Map([...(s.urges||[]),...(l.urges||[])].map(x=>[x.d+x.h+x.t,x])),q={...s.quit};for(const[n,h]of Object.entries(l.quit||{})){const o=q[n];q[n]=o?{start:o.start>h.start?o.start:h.start,best:Math.max(o.best||0,h.best||0),slips:[...new Set([...(o.slips||[]),...(h.slips||[])])]}:h}return{quit:q,urges:[...u.values()].slice(-200),days:{...s.days,...l.days}}}
+async function sync(){const st=$('#st');if(!key()){st.innerHTML='<button onclick="connect()">🔗 WEB_KEY connect කරන්න</button>';return}
+try{const r=await fetch('/api/data',{headers:head(),cache:'no-store'});if(!r.ok)throw r.status;const d=(await r.json()).data;R={hlog:d.hlog,habits:d.habits,study:d.ghostAppElite_V3_StandardBlue};localStorage.setItem('dz_ro',JSON.stringify(R));
+const dirty=get('dz_dirty',0);X=dirty?merge(d.disc||{},X):(d.disc||X);norm();
+if(dirty){const p=await fetch('/api/data',{method:'POST',headers:{...head(),'Content-Type':'application/json'},body:JSON.stringify({items:{disc:X}})});if(!p.ok)throw p.status;localStorage.setItem('dz_dirty','0')}
+localStorage.setItem('dz_disc',JSON.stringify(X));st.textContent='✅ Sync වුණා';if(!/INPUT/.test(document.activeElement.tagName))draw()}catch(e){st.textContent=e===401?'❌ WEB_KEY වැරදියි':'📴 Offline. Online ආවම sync වෙයි.'}}
+function connect(){const k=(prompt('WEB_KEY')||'').trim();if(k){localStorage.setItem('__web',JSON.stringify({key:k}));sync()}}
+function save(){localStorage.setItem('dz_disc',JSON.stringify(X));localStorage.setItem('dz_dirty','1');draw();sync()}
+function score(d){const k=dk(d),hs=R.habits||[],done=(R.hlog||{})[k]||[],hp=hs.length?hs.filter(h=>done.includes(h.id??h[0])).length/hs.length:0;
+const day=((R.study||{})[d.getFullYear()+'-'+d.getMonth()]||{})[d.getDate()]||{};let h=0;for(const t of Object.values(day))for(const v of Object.values(t))h+=+v||0;
+const top=(X.days[k]||{}).top||[],tp=top.length?top.filter(t=>t.done).length/top.length:0,slips=Object.values(X.quit).filter(q=>(q.slips||[]).includes(k)).length;
+return Math.max(0,Math.round(hp*30+Math.min(h/15,1)*40+tp*30-slips*10))}
+function draw(){const k=dk(new Date()),day=X.days[k]||{top:[]},hrs=X.urges.map(u=>u.h),top=hrs.length?[...hrs].sort((a,b)=>hrs.filter(v=>v===b).length-hrs.filter(v=>v===a).length)[0]:null,wk=[6,5,4,3,2,1,0].map(ago);
+$('main').innerHTML=`<div class="hero">අද Discipline score<b>${score(new Date())}</b><span>/ 100</span></div>
+<button class="urge" data-a="urge">${left?`⏳ ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')} · ඉන්න, මේක පහු වෙනවා`:'🌊 Urge එකක් ආවා'}</button>
+<div class="c"><h3>🎯 අද ප්‍රධාන වැඩ 3</h3>${day.top.map((t,i)=>`<div class="r"><button data-a="tick" data-i="${i}" class="${t.done?'done':''}">${t.done?'✅':'⬜'} ${esc(t.t)}</button><button data-a="rm" data-i="${i}">✕</button></div>`).join('')}${day.top.length<3?'<div class="r"><input id="nt" placeholder="වැඩක් ලියන්න"><button class="p" data-a="add">＋</button></div>':''}</div>
+<div class="c"><h3>🛡 නරක habits</h3>${Object.entries(X.quit).map(([n,h])=>{const run=Math.max(0,Math.round((new Date(k)-new Date(h.start))/864e5));return`<div class="r"><span><b>${esc(n)}</b><br><small>🔥 ${run} දවස් · 🏆 ${Math.max(run,h.best||0)}</small></span><button data-a="slip" data-n="${esc(n)}">↩️ Slip</button></div>`}).join('')}<div class="r"><input id="nq" placeholder="නවත්තන්න ඕන habit එක"><button class="p" data-a="quit">＋</button></div></div>
+<div class="c"><h3>📊 දවස් 7</h3><div class="bars">${wk.map(d=>`<div>${score(d)}<i><u style="height:${score(d)}%"></u></i>${d.toDateString().slice(0,3)}</div>`).join('')}</div><small>ප්‍රධාන වැඩ 30 · habits 30 · පාඩම් 15h 40 · slip −10</small></div>
+${top===null?'':`<div class="c">🌊 Urge වැඩිම වෙලාව <b>${top}:00</b><br><small>ඒකට කලින් phone එක පැත්තකින් තියලා වෙන වැඩක් plan කරමු.</small></div>`}
+<div class="c"><h3>🌙 අද ගැන</h3><input id="nn" placeholder="එක වාක්‍යයක්" value="${esc(day.note||'')}"><button class="p" data-a="note">Save</button></div>`}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,k=dk(new Date()),day=X.days[k]=X.days[k]||{top:[]},v=id=>($(id)?.value||'').trim();
+if(a==='add'&&v('#nt'))day.top.push({t:v('#nt'),done:false});else if(a==='tick')day.top[b.dataset.i].done=!day.top[b.dataset.i].done;else if(a==='rm')day.top.splice(b.dataset.i,1);
+else if(a==='quit'&&v('#nq'))X.quit[v('#nq').slice(0,40)]=X.quit[v('#nq').slice(0,40)]||{start:k,best:0,slips:[]};
+else if(a==='slip'){const h=X.quit[b.dataset.n];if(!confirm('Streak එක අද ඉඳන් ආයෙ පටන් ගන්නද? කිව්ව එක හොඳයි.'))return;h.best=Math.max(h.best||0,Math.round((new Date(k)-new Date(h.start))/864e5));h.start=k;h.slips=[...(h.slips||[]),k]}
+else if(a==='note')day.note=v('#nn');
+else if(a==='urge'){if(left)return;X.urges.push({d:k,h:new Date().getHours(),t:''});left=600;T=setInterval(()=>{left--;const u=$('.urge');if(left<=0){clearInterval(T);left=0;draw()}else if(u)u.textContent=`⏳ ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')} · ඉන්න, මේක පහු වෙනවා`},1000)}
+else return;save()});
+draw();sync();addEventListener('online',sync);document.addEventListener('visibilitychange',()=>document.hidden||sync());
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
