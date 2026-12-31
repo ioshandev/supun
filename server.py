@@ -2027,6 +2027,41 @@ async def cmd_disc(update, ctx):
     except Exception as e:
         log.exception(e); await m.reply_text(f"⚠️ {e}")
 
+STRIKE_GROUP = int(os.environ.get("STRIKE_GROUP_ID", "0") or 0)
+
+def strike_text(D, L, name, v):
+    d = ds(today()); done = [h[1] for h in habs(D) if h[0] in ((D.get("hlog") or {}).get(d) or [])] + (L.get("log", {}).get(d) or [])
+    papers = [f"{s_} {p}: {r.get('final') or '—'}" for s_, ser in (D.get(MK) or {}).items() for p, rows in ser.items() for r in rows if r.get("date") == d]
+    n, total = len(v["days"]), v["len"]
+    return (f"⚡ <b>{esc(name)} · DAY {n}/{total}</b>\n📅 {d}\n{bar10(min(n / total * 100, 100))}\n\n📚 පාඩම් ➜ <b>{study_on(D, today()):.1f}h</b>"
+            f"\n\n✅ Habits ({len(done)})\n" + ("\n".join("  • " + esc(x) for x in done[:12]) or "  —") +
+            "\n\n📝 Papers\n" + ("\n".join("  • " + esc(x) for x in papers[:8]) or "  —") + ("\n\n🏆 STRIKE COMPLETE!" if n >= total else "\n\n🔥 දිගටම!"))[:1020]
+
+async def strike_post(bot, uid, file_id):
+    """Puts today's photos into every running strike as one album per strike."""
+    from telegram import InputMediaPhoto
+    D = await db_load(uid); L = D.get("_life") or {}; d = ds(today()); names = []
+    for name, v in (L.get("strikes") or {}).items():
+        if d not in v["days"] and len(v["days"]) >= v["len"]: continue
+        try:
+            if d not in v["days"]: v["days"].append(d)
+            k = f"{STRIKE_GROUP}|⚡ {name}"; tid = L.setdefault("topics", {}).get(k)
+            if not tid: tid = L["topics"][k] = (await bot.create_forum_topic(STRIKE_GROUP, f"⚡ {name}")).message_thread_id
+            al = v.get("album") or {}
+            if al.get("d") != d: al = {"d": d, "f": [], "m": []}
+            files = (al["f"] + [file_id])[-10:]; cap = strike_text(D, L, name, v)
+            if len(files) == 1: sent = [await bot.send_photo(STRIKE_GROUP, files[0], caption=cap, parse_mode="HTML", message_thread_id=tid)]
+            else: sent = await bot.send_media_group(STRIKE_GROUP, [InputMediaPhoto(f, caption=cap if i == 0 else None, parse_mode="HTML") for i, f in enumerate(files)], message_thread_id=tid)
+            old = al["m"]; v["album"] = {"d": d, "f": files, "m": [x.message_id for x in sent]}; await _db_put(uid, {"_life": L})
+            for mid in old:
+                try: await bot.delete_message(STRIKE_GROUP, mid)
+                except Exception as e: log.warning("old strike post: %s", e)
+            names.append(f"{name} Day {len(v['days'])}")
+        except Exception as e:
+            log.warning("strike %s: %s", name, e)
+            if "thread not found" in str(e).lower(): L.get("topics", {}).pop(f"{STRIKE_GROUP}|⚡ {name}", None); await _db_put(uid, {"_life": L})
+    return names
+
 async def on_photo(update, ctx):
     m = update.effective_message
     if m.chat.type != "private": return
@@ -2061,6 +2096,9 @@ async def on_photo(update, ctx):
     if GROUP and uid in OWNERS and not (m.caption or "").lower().startswith("ai"):
         try:
             await post_day_photo(ctx.bot, uid, D, m)
+            if STRIKE_GROUP:
+                hit = await strike_post(ctx.bot, uid, m.photo[-1].file_id)
+                if hit: await m.reply_text("⚡ " + " · ".join(hit))
             await m.reply_text("✅ මේ මාසේ folder එකට දැම්මා")
         except Exception as e:
             log.exception(e); await m.reply_text(f"⚠️ Upload වුණේ නෑ: {e}")
