@@ -1616,12 +1616,20 @@ async def post_checkin(bot, uid, D, day=None):
 BOOK = {"mistake": "❌ Mistake Book", "formula": "📖 Formula Bank", "doubt": "❓ Doubts", "wgoal": "🎯 Weekly Goals",
         "win": "🌟 Small Wins", "sleep": "😴 Sleep & Health", "plan": "🌅 Tomorrow Plan"}
 
+STUDY_BOOK = ("mistake", "formula", "doubt", "wgoal", "plan")
+
+async def vault_topic(bot, uid, key):
+    have = (await db_load(uid)).get("_vault") or {}; k = "b_" + key
+    if k not in have:
+        have[k] = (await bot.create_forum_topic(VAULT_GROUP, BOOK[key])).message_thread_id; await _db_put(uid, {"_vault": have})
+    return have[k]
+
 async def post_book(bot, uid, items):
     sent = (await db_load(uid)).get("_book_sent") or []
     for a in items:
         if a.get("id") in sent or a.get("k") not in BOOK: continue
         t = BOOK[a["k"]]
-        await bot.send_message(GROUP, f"✨ ━━━━━━━━━━━━ ✨\n     {t}\n✨ ━━━━━━━━━━━━ ✨\n\n📝  {a.get('t')}\n\n📅  {a.get('d')}\n\n💪  එක පියවරක් ඉස්සරහට! 🚀"[:4000], message_thread_id=await group_topic(bot, uid, t))
+        await bot.send_message(GROUP, f"✨ ━━━━━━━━━━━━ ✨\n     {t}\n✨ ━━━━━━━━━━━━ ✨\n\n📝  {a.get('t')}\n\n📅  {a.get('d')}\n\n💪  එක පියවරක් ඉස්සරහට! 🚀"[:4000], message_thread_id=await group_topic(bot, uid, t)) if not (VAULT_GROUP and a["k"] in STUDY_BOOK) else await bot.send_message(VAULT_GROUP, f"✨ {t} ✨\n━━━━━━━━━━━━━━\n\n📝  {a.get('t')}\n\n📅  {a.get('d')}"[:4000], message_thread_id=await vault_topic(bot, uid, a["k"]))
         sent.append(a.get("id")); await _db_put(uid, {"_book_sent": sent[-500:]})
 
 async def cmd_setup(update, ctx):
@@ -1759,7 +1767,7 @@ async def cmd_vault(update, ctx):
     try:
         if k not in VAULT:
             for key in VAULT: await topic_of(key)
-            await group_index(ctx.bot, uid, VAULT_GROUP, lambda D: [(VAULT[k], v) for k, v in (D.get("_vault") or {}).items()])
+            await group_index(ctx.bot, uid, VAULT_GROUP, lambda D: [(VAULT.get(k) or BOOK.get(k[2:], k), v) for k, v in (D.get("_vault") or {}).items()])
             return await m.reply_text("📂 Study Vault\nPhoto/PDF එකේ caption එකට:\n" + "\n".join(f"/v {a} නම  ➜ {b}" for a, b in VAULT.items()))
         cap = f"✨ {VAULT[k]} ✨\n━━━━━━━━━━━━━━\n📝 {note or '—'}\n📅 {ds(today())}"[:1000]
         if m.photo or m.document: await ctx.bot.copy_message(VAULT_GROUP, m.chat_id, m.message_id, caption=cap, message_thread_id=await topic_of(k))
