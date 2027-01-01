@@ -1173,5 +1173,8 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-go],[data-ov]')
 .cols{display:flex;gap:8px;overflow-x:auto;margin-top:8px}.cols>div{flex:0 0 40px;text-align:center}.cols i{display:flex;align-items:flex-end;height:90px;width:18px;margin:3px auto;border-radius:99px;background:var(--inp);overflow:hidden}.cols u{width:100%;border-radius:99px}.cg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.cg>div{background:var(--card);border-radius:16px;padding:10px 4px;text-align:center}.cg b{display:block;font-size:1.1rem}.cg small{display:block;font-size:.66rem;color:var(--mute)}
 #dock button:not(.on){width:44px;height:44px;padding:0!important;border-radius:50%!important;display:grid;place-items:center}#dock button.on{height:44px;white-space:nowrap}@media(max-width:899px){#dock{gap:4px;max-width:calc(100vw - 16px)}}</style>
 <script>if(+store.get('goalH',15)<15)store.set('goalH',15);</script>
+<script>(()=>{let busy=false;async function pull(){if(busy||document.hidden||!window.__HDR||localStorage.getItem('__dirty')?.length>2)return;busy=true;
+try{const r=await fetch('/api/data',{headers:window.__HDR,cache:'no-store'});if(r.ok){const d=(await r.json()).data;let ch=false;for(const k of['habits','hlog'])if(k in d){const v=JSON.stringify(d[k]);if(v!==localStorage.getItem(k)){localStorage.setItem(k,v);ch=true}}if(ch&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName))location.reload()}}catch(e){}busy=false}
+document.addEventListener('visibilitychange',pull);addEventListener('focus',pull);setInterval(pull,30000)})();</script>
 </body>
 </html>
