@@ -349,7 +349,7 @@ def banner(D):
     return _jpg(im), days, vals
 
 def weekly_img(D):
-    W, Hh = 1000, 700; im = _bg(W, Hh); t = today(); goal = 15.0
+    W, Hh = 1000, 700; im = _bg(W, Hh); t = today(); goal = max(15.0, float(D.get("goalH") or 15)) or 15
     days = [t - timedelta(i) for i in range(6, -1, -1)]; vals = [study_on(D, d) for d in days]; mx = max(goal, max(vals), 1) * 1.2
     im = _rr(im, (40, 120, W - 40, Hh - 40), 44, (255, 255, 255, 245)); dr = ImageDraw.Draw(im)
     lg = _logo(64); im.alpha_composite(lg, (44, 30)); dr = ImageDraw.Draw(im)
@@ -396,7 +396,7 @@ def home_caption(D):
            f"🎓 {ex.year} A/L විභාගයට තව,", f"🔥 මාස <b>{d // 30}</b>", f"📚 සති <b>{d // 7}</b>", f"🔴 දින <b>{d}</b>",
            f"⏳ පැය <b>{sec // 3600 % 24}</b>", f"⚡ මිනිත්තු <b>{sec // 60 % 60}</b>", "",
            f"🚀 {bar(pct / 100, 12)} <b>{pct}%</b>", f"📅 අද Date: {t} · {SIN_DAYS[today().weekday()]}", "",
-           f"📖 {bar(study_on(D, today()) / (15.0), 8)} {study_on(D, today()):.1f}/{15.0:g}h · ✅ {round(day_pct(D, t) * 100)}% · 🔥 {streak(D)}"]
+           f"📖 {bar(study_on(D, today()) / (max(15.0, float(D.get('goalH') or 15)) or 15), 8)} {study_on(D, today()):.1f}/{max(15.0, float(D.get('goalH') or 15)):g}h · ✅ {round(day_pct(D, t) * 100)}% · 🔥 {streak(D)}"]
     op = sorted([x for x in D.get("tasks", []) if not x.get("done")], key=lambda x: x.get("d") or "9")[:3]
     for x in op: out.append(f"{'🎓' if is_exam(x['t']) else '📌'} {esc(x['t'][:30])} · {when(x.get('d'))}")
     out += ["", f"⚡ <i>Powered by {BRAND}</i> 🚀"]
@@ -418,7 +418,7 @@ def p_planner(D, arg=None):
     return txt, M(kb + [[B("➕ Add task / exam", callback_data="ta")], home_btn()])
 
 def p_study(D, arg=None):
-    t = today(); lines = [f"{(t - timedelta(i)).strftime('%m-%d')} {bar(study_on(D, t - timedelta(i)) / (15.0), 8)} {study_on(D, t - timedelta(i)):.1f}h" for i in range(6, -1, -1)]
+    t = today(); lines = [f"{(t - timedelta(i)).strftime('%m-%d')} {bar(study_on(D, t - timedelta(i)) / (max(15.0, float(D.get('goalH') or 15)) or 15), 8)} {study_on(D, t - timedelta(i)):.1f}h" for i in range(6, -1, -1)]
     txt = (f"📚 <b>Study log</b>\nToday <b>{study_on(D, t):.1f}h</b> · Month <b>{month_hours(D):.1f}h</b>\n\n<code>" + "\n".join(lines) +
            "</code>\n\nTap a subject, then send hours (e.g. <code>1.5</code> or <code>2 class</code>)")
     return txt, M(grid([B(SUBJ[k], callback_data=f"lg:{k}") for k in STUDY], 2) + [home_btn()])
@@ -500,7 +500,7 @@ def p_ai(D, arg=None):
             "📷 ප්‍රශ්නයක photo එකක් එවන්නත් පුළුවන්, step by step විසඳනවා.\n🧪 Quiz එකක් ඕන නම් පහළින් තෝරන්න 👇"), M(kb)
 
 def p_today(D, arg=None):
-    t = today(); k = ds(t); goal = 15.0; sh = subj_hours(D, t); tot = study_on(D, t)
+    t = today(); k = ds(t); goal = max(15.0, float(D.get("goalH") or 15)) or 15; sh = subj_hours(D, t); tot = study_on(D, t)
     hs = habs(D); dn = set(hlog(D).get(k, [])); miss = [h for h in hs if h[0] not in dn]; fl = (D.get("focus") or {}).get(k, {"n": 0, "m": 0})
     txt = f"📋 <b>අද</b> · {k} · {SIN_DAYS[t.weekday()]}\n\n📖 {bar(tot / goal)} <b>{tot:.1f}/{goal:g}h</b>\n"
     txt += ("  " + " · ".join(f"{SUBJ[s]} {h:.1f}h" for s, h in sh.items() if h) + "\n") if sh else ""
@@ -512,7 +512,7 @@ def p_today(D, arg=None):
     return txt, M([[B("✅ Habits", callback_data="go:habits"), B("📚 Log study", callback_data="go:study"), B("⏱️ Focus", callback_data="go:focus")], home_btn()])
 
 def report_text(D):
-    t = today(); days = [t - timedelta(i) for i in range(6, -1, -1)]; vals = [study_on(D, d) for d in days]; goal = 15.0
+    t = today(); days = [t - timedelta(i) for i in range(6, -1, -1)]; vals = [study_on(D, d) for d in days]; goal = max(15.0, float(D.get("goalH") or 15)) or 15
     sub = {}
     for d in days:
         for k_, h in subj_hours(D, d).items(): sub[k_] = sub.get(k_, 0) + h
@@ -535,11 +535,11 @@ def p_stats(D, arg=None):
     return txt, M([home_btn()])
 
 def p_settings(D, arg=None):
-    m = D.get("_meta") or {}; g = 15.0; n = m.get("notif", True); am = m.get("am", "05:30"); pm = m.get("pm", "21:30")
+    m = D.get("_meta") or {}; g = max(15.0, float(D.get("goalH") or 15)) or 15; n = m.get("notif", True); am = m.get("am", "05:30"); pm = m.get("pm", "21:30")
     txt = (f"⚙️ <b>Settings</b>\n\n🔔 Notifications: <b>{'ON' if n else 'OFF'}</b>\n🌅 Morning: <b>{am}</b>\n🌙 Night: <b>{pm}</b>\n🎯 Daily goal: <b>{g:g}h</b>\n"
            f"🎓 Exam: <b>{D.get('exam', '2027-08-02')}</b>  <i>(/exam 2027-08-02)</i>")
     kb = [[B("🔔 Notifications: " + ("ON ✅" if n else "OFF 🔕"), callback_data="cs:n")],
-          [B(("● " if abs(g - x) < .01 else "🎯 ") + f"{x}h", callback_data=f"cs:g:{x}") for x in (15,)],
+          [B(("● " if abs(g - x) < .01 else "🎯 ") + f"{x}h", callback_data=f"cs:g:{x}") for x in (4, 6, 8, 10)],
           [B(("● " if am == a else "🌅 ") + a, callback_data="cs:a:" + a.replace(":", "")) for a in ("04:30", "05:00", "05:30", "06:00")],
           [B(("● " if pm == a else "🌙 ") + a, callback_data="cs:p:" + a.replace(":", "")) for a in ("21:00", "21:30", "22:00", "23:00")]]
     return txt, M(kb + [home_btn()])
@@ -618,7 +618,8 @@ async def cmd_exam(update, ctx):
 async def cmd_goal(update, ctx):
     uid, D = await ctx_data(update)
     if not uid: return
-    await update.effective_message.reply_text("🎯 Daily target: 15h"); return
+    try: g = max(.5, min(16, float(ctx.args[0]))); await db_put(uid, {"goalH": g}); await update.effective_message.reply_text(f"🎯 Daily goal {g:g}h")
+    except Exception: await update.effective_message.reply_text("Usage: /goal 6")
 async def cmd_remind(update, ctx):
     uid, D = await ctx_data(update)
     if not uid: return
@@ -747,7 +748,7 @@ async def llm(system, msgs, image=None, max_tokens=1200):
 def ai_ctx(D):
     if not D: return ""
     return (f" Student context: {max(0, (exam_dt(D) - now()).days)} days left to A/L, studied {study_on(D, today()):.1f}h today "
-            f"(goal {15.0:g}h), habit streak {streak(D)} days.")
+            f"(goal {max(15.0, float(D.get('goalH') or 15)):g}h), habit streak {streak(D)} days.")
 async def ai_chat(ctx, chat, text, D=None, image=None, msg=None):
     async def out(t):
         for i in range(0, len(t), 4000):
@@ -940,14 +941,17 @@ async def db_put(uid, patch):
     if GROUP and uid in OWNERS and "hlog" in patch:
         try: await sync_checkin((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("checkin: %s", e)
-        try: await sync_habits((await get_bot_app()).bot, uid)
-        except Exception as e: log.warning("habits: %s", e)
     if DISC and uid in OWNERS and "forge" in patch:
         try: await rise_sync((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("rise: %s", e)
     if DISC and uid in OWNERS and "disc" in patch:
         try: await disc_sync((await get_bot_app()).bot, uid)
         except Exception as e: log.warning("disc: %s", e)
+    url = os.environ.get("LIFE_BOT_URL", "").rstrip("/")
+    if url and uid in OWNERS and any(not k.startswith("_") for k in patch):  # tell the Life bot to redraw
+        try:
+            async with httpx.AsyncClient(timeout=25) as c: await c.get(url + "/cron?t=sync", headers={"Authorization": "Bearer " + os.environ.get("CRON_SECRET", "")})
+        except Exception as e: log.warning("life sync: %s", e)
     if GROUP and uid in OWNERS and "book" in patch:
         try: await post_book((await get_bot_app()).bot, uid, patch["book"] or [])
         except Exception as e: log.warning("book: %s", e)
@@ -1071,8 +1075,6 @@ async def upsert_text(bot, st, key, chat, thread, text):
         except Exception as e: log.warning("summary edit: %s", e)
     mid = (await bot.send_message(chat, text, message_thread_id=thread)).message_id
     st[key] = [mid, text]
-    try: await bot.set_message_reaction(chat, mid, "🔥")
-    except Exception as e: log.warning("react: %s", e)
     try:
         if key.endswith(("final", "records")): await bot.pin_chat_message(chat, mid, disable_notification=True)
     except Exception as e: log.warning("pin: %s", e)
@@ -1612,17 +1614,9 @@ async def post_checkin(bot, uid, D, day=None):
     n = sum(h[0] in done for h in hs); pct = round(n / max(len(hs), 1) * 100)
     text = (f"✨ ━━━━━━━━━━━ ✨\n   ✅ DAILY CHECK-IN\n   📅 {day}\n✨ ━━━━━━━━━━━ ✨\n\n" + "\n".join(f"{'✅' if h[0] in done else '⬜'}  {h[1]}" for h in hs)
             + f"\n\n{bar10(pct)}  {pct}%\n🎯 {n}/{len(hs)}  {'🔥 සුපිරි!' if pct >= 80 else '💪 හෙට තව හොඳට!'}")[:4000]
-    h = study_on(D, date.fromisoformat(day))
-    text += f"\n\n📖 Study: {h:.1f}h / 15h\n{bar10(min(100, round(h / 15 * 100)))}\n🔥 Streak: {streak(D)} days"
     st = (await db_load(uid)).get("_checkin") or {}
     await upsert_text(bot, st, day, GROUP, await group_topic(bot, uid, "✅ Daily Check-in"), text)
     await _db_put(uid, {"_checkin": st})
-    life = int(os.environ.get("LIFE_GROUP_ID", "0") or 0)
-    if life:
-        try:
-            ls = (await db_load(uid)).get("_lifecheck") or {}
-            await upsert_text(bot, ls, day, life, None, text); await _db_put(uid, {"_lifecheck": ls})
-        except Exception as e: log.warning("life group: %s", e)
 
 BOOK = {"mistake": "❌ Mistake Book", "formula": "📖 Formula Bank", "doubt": "❓ Doubts", "wgoal": "🎯 Weekly Goals",
         "win": "🌟 Small Wins", "sleep": "😴 Sleep & Health", "plan": "🌅 Tomorrow Plan"}
@@ -1759,33 +1753,6 @@ async def sync_checkin(bot, uid):
     D = await db_load(uid); st = D.get("_checkin") or {}; hl = D.get("hlog") or {}
     days = set(sorted(st)[-14:]) | {ds(today() - timedelta(n)) for n in (1, 2, 3) if hl.get(ds(today() - timedelta(n)))}
     for d in sorted(days): await post_checkin(bot, uid, D, d)
-
-EX_WORDS = ("exercise", "plank", "run", "push", "workout", "gym", "දුව", "ව්‍යායාම")
-
-def habit_card(hl, hid, name):
-    """Summary message for one habit."""
-    t = today(); got = {date.fromisoformat(d) for d, ids in hl.items() if hid in ids and d <= ds(t)}
-    start = min(got) if got else t; done = len(got)
-    span = (t - start).days + (1 if t in got else 0)
-    missed = max(span - done, 0)
-    d = t if t in got else t - timedelta(1); st = 0
-    while d in got: st += 1; d -= timedelta(1)
-    target = next((x for x in (21, 30, 60) if done < x), 60)
-    mon = t - timedelta(t.weekday())
-    box = [("✅" if mon + timedelta(i) in got else "☐") + " " + n for i, n in enumerate("Mon Tue Wed Thu Fri Sat Sun".split())]
-    return (f"⚡ HABIT TRACKER\n\nHABIT: {name}\n\n🎯 GOAL: {name} හැමදාම කිරීම\n📅 START: {ds(start)}\n"
-            f"🏁 TARGET: {target} Days\n🔥 STREAK: {st} Days\n\n📊 PROGRESS\n\n• Completed: {done}\n• Missed: {missed}\n"
-            f"• Rate: {round(done * 100 / max(done + missed, 1))}%\n\n📆 DAILY CHECK-IN\n{'  '.join(box[:4])}\n{'  '.join(box[4:])}\n\n"
-            "CONSISTENCY OVER PERFECTION.\n\nOMEGAVX | LIFE OS")
-
-async def sync_habits(bot, uid):
-    D = await db_load(uid); st = D.get("_habmsg") or {}; hl = D.get("hlog") or {}
-    for hid, name in habs(D):
-        title = "💪 Exercise" if any(w in name.lower() for w in EX_WORDS) else ("🔹 " + name)[:120]
-        try:
-            await upsert_text(bot, st, hid, GROUP, await group_topic(bot, uid, title), habit_card(hl, hid, name))
-            await _db_put(uid, {"_habmsg": st})
-        except Exception as e: log.warning("habit %s: %s", name, e)
 
 VAULT_GROUP = int(os.environ.get("VAULT_GROUP_ID", "0") or 0)
 VAULT = {"notes": "📒 Short Notes", "papers": "📄 Papers", "ms": "✅ Marking Schemes", "formula": "📐 Formula Sheets",
@@ -2246,7 +2213,7 @@ async def on_cb(update, ctx):
     if c == "cs":
         meta = D.get("_meta") or {}; meta["chat"] = q.message.chat_id
         if p[1] == "n": meta["notif"] = not meta.get("notif", True)
-        elif p[1] == "g": D["goalH"] = 15; await db_put(uid, {"goalH": D["goalH"]})
+        elif p[1] == "g": D["goalH"] = float(p[2]); await db_put(uid, {"goalH": D["goalH"]})
         elif p[1] in ("a", "p"): meta["am" if p[1] == "a" else "pm"] = p[2][:2] + ":" + p[2][2:]
         D["_meta"] = meta; await db_put(uid, {"_meta": meta}); return await page("settings")
 
