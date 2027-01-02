@@ -335,18 +335,10 @@ def _bg_light(W, Hh):
     im = Image.alpha_composite(im, ov); _IC[k] = im; return im.copy()
 
 def banner(D):
+    import lifeos_cards
     ex = exam_dt(D); sec = max(0, int((ex - now()).total_seconds())); days = sec // 86400
     vals = [("MONTHS", days // 30), ("WEEKS", days // 7), ("HOURS", sec // 3600 % 24), ("MINS", sec // 60 % 60)]
-    W, Hh = 1000, 860; CX = W // 2; im = _bg_light(W, Hh); card = (110, 200, W - 110, 650)
-    im = _rr(im, card, 64, (90, 60, 160, 70), blur=30, shift=(0, 24)); im = _rr(im, card, 64, (255, 255, 255, 255))
-    dr = ImageDraw.Draw(im); n = str(days); _txt(dr, (CX, 425), n, 310 if len(n) <= 3 else 240, (28, 25, 40)); _txt(dr, (CX, 580), "DAYS LEFT", 34, (130, 126, 150), spacing=6, bold=False)
-    pill = (250, 140, W - 250, 250)
-    im = _rr(im, pill, 55, (90, 60, 160, 60), blur=14, shift=(0, 8)); im = _rr(im, pill, 55, (255, 255, 255, 255), outline=(235, 230, 250, 255), width=2)
-    im.alpha_composite(_logo(84), (270, 153)); dr = ImageDraw.Draw(im)
-    _txt(dr, (386, 180), BRAND, 44, (28, 25, 40), anchor="lm"); _txt(dr, (388, 224), TAGLINE, 18, (124, 58, 237), anchor="lm", spacing=5)
-    _txt(dr, (CX, 735), f"A/L {ex.year}  •  {ex.strftime('%d %b %Y').upper()}", 28, (90, 85, 115), bold=False)
-    _txt(dr, (CX, 783), f"POWERED BY {BRAND.upper()}", 18, (139, 92, 246), spacing=5)
-    return _jpg(im), days, vals
+    return lifeos_cards.countdown(D, today(), ex, days), days, vals
 
 def weekly_img(D):
     W, Hh = 1000, 700; im = _bg(W, Hh); t = today(); goal = max(15.0, float(D.get("goalH") or 15)) or 15
@@ -723,7 +715,7 @@ async def on_text(update, ctx):
         ctx.user_data["await"] = st; ctx.user_data["await_ts"] = ts; ctx.user_data["await_fail"] = f_
         await r({"log": "පැය ගණන එවන්න, උදා: 1.5 (නැවැත්තුවොත් /cancel)", "task": "Format: නම | දිනය | විෂය  (දිනය: 2026-11-02, tomorrow, +3)", "mark": "Format: නම | අවසාන ලකුණු | වටය | MCQ | SEQ | Essay  (නම + ලකුණු ඇති)", "ls": "Format: weak 2 | text  හෝ  mind 1 | text", "mist": "Format: විෂය | මාතෘකාව | වැරදුණු විදිය | නිවැරදි විදිය"}.get(k, "Try again (/cancel)"))
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 def _gkey(): return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ""
 def ai_on(): return bool(_gkey() or os.environ.get("ANTHROPIC_API_KEY"))
 async def llm(system, msgs, image=None, max_tokens=1200):
@@ -1169,6 +1161,31 @@ async def post_progress(bot, uid, ym=None):
             x = await bot.send_photo(GROUP, month_img(D, cur), caption=mt, message_thread_id=st["t"], reply_markup=refresh_kb()); st["month"] = [cur, x.message_id, mt]
     await upsert_text(bot, st, "records", GROUP, st["t"], records_text(D))
     await _db_put(uid, {"_prog": st})
+    try: await post_subjects(bot, uid, D)
+    except Exception as e: log.warning("subjects: %s", e)
+
+async def post_subjects(bot, uid, D):
+    """One topic each for the three subjects plus a summary; the photo is edited in place."""
+    import lifeos_cards
+    from telegram import InputMediaPhoto
+    st = D.get("_subj") or {}; t = today()
+    for name, subs in lifeos_cards.SUBJECTS.items():
+        vals = lifeos_cards.hours(D, t.year, t.month, subs)
+        cap = f"📚 {name} · {t.strftime('%B %Y')}\nඅද {vals[t.day - 1]:g}h · මාසේ {sum(vals):g}h"
+        if name == "Summary":
+            cap += "".join(f"\n• {n}: {sum(lifeos_cards.hours(D, t.year, t.month, s)):g}h" for n, s in lifeos_cards.SUBJECTS.items() if n != "Summary")
+        sig = f"{ds(t)}|{vals}|{cap}|{lifeos_cards.goal(D)}"; old = st.get(name); month = ds(t)[:7]
+        if old and old[1] == sig: continue
+        img = lifeos_cards.subject(D, name, t)
+        if old and old[2] == month:
+            try:
+                await bot.edit_message_media(InputMediaPhoto(img, caption=cap), chat_id=GROUP, message_id=old[0])
+                st[name] = [old[0], sig, month]; await _db_put(uid, {"_subj": st}); continue
+            except Exception as e: log.warning("subject edit: %s", e)
+            img.seek(0)
+        tid = await group_topic(bot, uid, "📊 " + name)
+        msg = await bot.send_photo(GROUP, img, caption=cap, message_thread_id=tid)
+        st[name] = [msg.message_id, sig, month]; await _db_put(uid, {"_subj": st})
 
 async def cmd_month(update, ctx):
     uid, D = await ctx_data(update)
